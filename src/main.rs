@@ -80,6 +80,8 @@ struct App {
     docs: Mutex<VecDeque<(u64, Arc<Doc>)>>,
     next_doc: AtomicU64,
     search: AtomicU64,
+    /// Tabs open when the app last quit: `{path, y}`.
+    tabs: Vec<Value>,
     config: Mutex<Value>,
     config_path: PathBuf,
     nonce: String,
@@ -100,28 +102,34 @@ impl App {
     /// Open a folder, or a note together with the vault around it. `here` reuses the current tab.
     fn open(self: &Arc<Self>, path: &Path, here: bool) {
         let Ok(path) = path.canonicalize() else { return self.request(None) };
-        let (root, loose) = root_for(&path);
-        let note = path.is_file().then(|| path.strip_prefix(&root).unwrap().to_string_lossy().into_owned());
-        if !loose {
-            self.save(|c| c["vault"] = json!(root));
+        let (space, note, stale) = self.space_for(&path);
+        if !space.loose {
+            self.save(|c| c["vault"] = json!(space.root));
         }
+        let request = Some(json!({"space": space.id, "note": note, "here": here}));
+        if !stale {
+            // For a new space the page asks for it right away and waits for the index there.
+            return self.request(request);
+        }
+        let app = self.clone();
+        std::thread::spawn(move || {
+            app.refresh(&space);
+            app.request(request);
+        });
+    }
+
+    /// The space showing a path, started if needed, and the note's place in it. The flag says
+    /// that the note is newer than the space's index.
+    fn space_for(self: &Arc<Self>, path: &Path) -> (Arc<Space>, Option<String>, bool) {
+        let (root, loose) = root_for(path);
+        let note = path.is_file().then(|| path.strip_prefix(&root).unwrap().to_string_lossy().into_owned());
         let has = |v: &Vault| note.as_ref().is_none_or(|n| v.get(n).is_some());
         let mut all = self.spaces.lock().unwrap();
         let known = all.iter().find(|s| s.root == root && s.loose == loose && (!loose || s.peek().is_some_and(|v| has(&v)))).cloned();
-        let ask = |id: u64| Some(json!({"space": id, "note": note, "here": here}));
         if let Some(space) = known {
             drop(all);
-            let request = ask(space.id);
-            if space.peek().is_none_or(|v| has(&v)) {
-                return self.request(request);
-            }
-            // The file is newer than the index.
-            let app = self.clone();
-            std::thread::spawn(move || {
-                app.refresh(&space);
-                app.request(request);
-            });
-            return;
+            let stale = space.peek().is_some_and(|v| !has(&v));
+            return (space, note, stale);
         }
         let space = Arc::new(Space {
             id: self.next_space.fetch_add(1, Ordering::Relaxed) + 1,
@@ -136,9 +144,8 @@ impl App {
         });
         all.push(space.clone());
         drop(all);
-        // The page asks for the space right away and waits for the index there.
-        self.request(ask(space.id));
-        let (app, note) = (self.clone(), note.clone());
+        let opened = (space.clone(), note.clone(), false);
+        let app = self.clone();
         std::thread::spawn(move || {
             let mut v = match &note {
                 Some(n) if loose => {
@@ -154,6 +161,7 @@ impl App {
             app.watch(&space, &v);
             app.link_index(&space, &v);
         });
+        opened
     }
 
     fn request(&self, open: Option<Value>) {
@@ -289,7 +297,7 @@ impl App {
         self.save(|c| c["window"] = v);
     }
 
-    fn handle(&self, req: &Request<Vec<u8>>) -> Res {
+    fn handle(self: &Arc<Self>, req: &Request<Vec<u8>>) -> Res {
         let path = req.uri().path();
         let q: HashMap<&str, String> = req
             .uri()
@@ -305,7 +313,7 @@ impl App {
             return self.page();
         }
         if path == "/api/boot" {
-            return ok_json(json!({"vaults": obsidian_vaults(), "ui": self.config.lock().unwrap()["ui"]}));
+            return ok_json(json!({"vaults": obsidian_vaults(), "ui": self.config.lock().unwrap()["ui"], "tabs": self.tabs.len()}));
         }
         if path == "/api/opens" {
             let mut o = self.opens.lock().unwrap();
@@ -313,6 +321,15 @@ impl App {
                 o = self.arrived.wait(o).unwrap();
             }
             return ok_json(json!(std::mem::take(&mut o.list)));
+        }
+        if path == "/api/restore" {
+            let Some(tab) = self.tabs.get(num("i") as usize) else { return gone() };
+            let Ok(path) = Path::new(tab["path"].as_str().unwrap_or("")).canonicalize() else { return gone() };
+            let (space, note, stale) = self.space_for(&path);
+            if stale {
+                self.refresh(&space);
+            }
+            return ok_json(json!({"space": space.id, "note": note, "y": tab["y"]}));
         }
         if let Some((id, rel)) = path.strip_prefix("/file/").and_then(|p| p.split_once('/')) {
             let space = id.parse().ok().and_then(|id| self.space(id));
@@ -398,6 +415,7 @@ impl App {
             "pick" => self.send(Msg::PickFolder),
             "vault" => self.open(Path::new(arg), true),
             "close" => self.close(space),
+            "tabs" => self.save(|c| c["tabs"] = m["value"].clone()),
             "ui" => self.save(|c| c["ui"] = m["value"].clone()),
             "url" => {
                 let scheme = arg.split(':').next().unwrap_or("").to_ascii_lowercase();
@@ -476,6 +494,24 @@ fn serve_file(v: &Vault, rel: &str, req: &Request<Vec<u8>>) -> Res {
         r.headers_mut().insert(header::CONTENT_RANGE, format!("bytes {a}-{b}/{len}").parse().unwrap());
     }
     r
+}
+
+/// What to show at launch.
+enum Start {
+    Path(PathBuf),
+    /// The saved tabs, beginning with the one that was in front.
+    Tabs(usize),
+}
+
+/// Saved tabs whose note still exists, and which of them was in front.
+fn saved_tabs(saved: &Value) -> (Vec<Value>, usize) {
+    let all = saved["list"].as_array().map_or(&[][..], Vec::as_slice);
+    let front = saved["active"].as_u64().unwrap_or(0) as usize;
+    let there = |t: &&Value| t["path"].as_str().is_some_and(|p| Path::new(p).is_file());
+    let before = all.iter().take(front).filter(there).count();
+    let tabs: Vec<Value> = all.iter().filter(there).cloned().collect();
+    let front = before.min(tabs.len().saturating_sub(1));
+    (tabs, front)
 }
 
 const MIN_SIZE: (f64, f64) = (560.0, 360.0);
@@ -616,12 +652,15 @@ fn main() {
         .unwrap_or_else(|| json!({}));
     let mut seed = [0u8; 16];
     getrandom::fill(&mut seed).expect("system randomness");
-    let first = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .filter(|p| p.exists())
-        .or_else(|| config["vault"].as_str().map(PathBuf::from).filter(|p| p.is_dir()))
-        .or_else(|| obsidian_vaults().first().map(PathBuf::from));
+    let (tabs, front) = saved_tabs(&config["tabs"]);
+    let first = if let Some(p) = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.exists()) {
+        Some(Start::Path(p))
+    } else if !tabs.is_empty() {
+        Some(Start::Tabs(front))
+    } else {
+        let last = config["vault"].as_str().map(PathBuf::from).filter(|p| p.is_dir());
+        last.or_else(|| obsidian_vaults().first().map(PathBuf::from)).map(Start::Path)
+    };
     let app = Arc::new(App {
         spaces: Mutex::default(),
         next_space: AtomicU64::new(0),
@@ -630,6 +669,7 @@ fn main() {
         docs: Mutex::default(),
         next_doc: AtomicU64::new(0),
         search: AtomicU64::new(0),
+        tabs,
         config: Mutex::new(config.clone()),
         config_path,
         nonce: seed.iter().map(|b| format!("{b:02x}")).collect(),
@@ -639,9 +679,13 @@ fn main() {
     // Finder hands over a double-clicked file only once the event loop runs, so on macOS the
     // default vault waits for that; a path on the command line can start right away.
     let mut fallback = first;
+    let begin = |app: &Arc<App>, s: Start| match s {
+        Start::Path(p) => app.open(&p, false),
+        Start::Tabs(front) => app.request(Some(json!({"restore": front}))),
+    };
     if std::env::args_os().len() > 1 || !cfg!(target_os = "macos") {
-        if let Some(p) = fallback.take() {
-            app.open(&p, false);
+        if let Some(s) = fallback.take() {
+            begin(&app, s);
         }
     }
     std::thread::spawn(render::warm_up);
@@ -743,8 +787,8 @@ fn main() {
                 }
             }
             Event::MainEventsCleared => {
-                if let Some(p) = fallback.take() {
-                    app.open(&p, false);
+                if let Some(s) = fallback.take() {
+                    begin(&app, s);
                 }
             }
             Event::UserEvent(m) => match m {
@@ -785,6 +829,18 @@ mod tests {
 
     const fn area(x: f64, y: f64, w: f64, h: f64) -> Area {
         Area { x, y, w, h }
+    }
+
+    #[test]
+    fn saved_tabs_skip_missing_notes() {
+        let (a, b) = (env!("CARGO_MANIFEST_DIR").to_owned() + "/README.md", env!("CARGO_MANIFEST_DIR").to_owned() + "/todo.md");
+        let saved = json!({"active": 2, "list": [{"path": a}, {"path": "/no/such.md"}, {"path": b}, {"y": 1}]});
+        let (tabs, front) = saved_tabs(&saved);
+        assert_eq!((tabs.len(), front), (2, 1));
+        assert_eq!(tabs[front]["path"], b);
+        // The front note itself is gone, or nothing usable was saved.
+        assert_eq!(saved_tabs(&json!({"active": 1, "list": [{"path": a}, {"path": "/no/such.md"}]})).1, 0);
+        assert_eq!(saved_tabs(&json!("junk")), (vec![], 0));
     }
 
     #[test]

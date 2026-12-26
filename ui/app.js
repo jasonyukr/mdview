@@ -122,10 +122,27 @@ async function show(path, {anchor, y = 0, keep} = {}) {
   ipc('title', nfc(d.title));
   ui.last[tab.space.root] = d.path; save(); drawTabs();
   outline(); links(); if (!keep) reveal(d.path);
+  const back = y > 0 && !keep;
+  sc.style.overflowAnchor = back ? 'none' : '';
   sc.scrollTop = y;
   loading = rest(d, n);
   if (anchor || y) { await jump(anchor, y, n); }
+  if (back && n === seq) settle(y, n);
   if (!$('findbar').hidden) find(false);
+}
+// Images of unknown size grow after a saved position is set. The browser would move the page along
+// with them, although the position was measured with the images in place. So scroll anchoring
+// stays off until those above the position have loaded.
+async function settle(y, n) {
+  const end = sc.getBoundingClientRect().bottom, from = sc.scrollTop;
+  const late = [...doc.querySelectorAll('img:not([width])')].filter(i => !i.complete && i.getBoundingClientRect().top < end);
+  const done = Promise.all(late.map(i => new Promise(r => {
+    i.addEventListener('load', r); i.addEventListener('error', r); i.loading = 'eager';
+  })));
+  await Promise.race([done, new Promise(r => setTimeout(r, 2000))]);
+  if (n !== seq) return;
+  if (sc.scrollTop === from && from < y) sc.scrollTop = y;
+  requestAnimationFrame(() => { if (n === seq) sc.style.overflowAnchor = ''; });
 }
 async function rest(d, n) {
   for (let i = 1; i < d.chunks; i++) {
@@ -227,7 +244,36 @@ function release(s) {
   spaces.delete(s.id);
   window.ipc.postMessage(JSON.stringify({cmd: 'close', space: s.id}));
 }
+let restored = false; // until then the saved list is still being read back
+let tabsT;
+function saveTabs() {
+  if (!restored) return;
+  clearTimeout(tabsT);
+  tabsT = setTimeout(() => {
+    const open = tabs.filter(t => t.hist[t.at]);
+    ipc('tabs', '', {active: Math.max(0, open.indexOf(tab)), list: open.map(t => {
+      const h = t.hist[t.at];
+      return {path: t.space.root + '/' + h.path, y: t === tab && cur ? sc.scrollTop : h.y || 0};
+    })});
+  }, 250);
+}
+/** Bring back saved tab `i`, at its old place among the others. */
+async function restoreTab(i, front) {
+  const r = await get('/api/restore?i=' + i).catch(() => null); if (!r) return;
+  const space = await loadSpace(r.space).catch(() => null); if (!space) return;
+  // Already open because that very note was opened at launch.
+  if (!front && tabs.some(t => t.saved == null && t.space === space && t.hist[t.at]?.path === r.note)) return;
+  const t = {space, hist: [{path: r.note, y: r.y || 0}], at: 0, side: false, saved: i};
+  tabs.splice(tabs.findLastIndex(x => x.saved < i) + 1, 0, t);
+  return front ? activate(t) : drawTabs();
+}
+async function restoreRest() {
+  for (let i = 0; i < savedTabs; i++) if (i !== frontTab) await restoreTab(i);
+  if (!tab && tabs.length) activate(tabs[0]);
+  restored = true; saveTabs();
+}
 function drawTabs() {
+  saveTabs();
   const box = $('tabs'), many = tabs.length > 1;
   box.hidden = !many; document.body.classList.toggle('tabbed', many);
   if (!many) return box.replaceChildren();
@@ -267,7 +313,7 @@ function spy() {
   $('toc').querySelector('.on')?.classList.remove('on');
   b.classList.add('on'); b.scrollIntoView({block: 'nearest'});
 }
-sc.addEventListener('scroll', () => { spying ||= requestAnimationFrame(spy); }, {passive: true});
+sc.addEventListener('scroll', () => { spying ||= requestAnimationFrame(spy); saveTabs(); }, {passive: true});
 async function links() {
   const p = cur.path, t = tab, l = await get(api('backlinks', '&p=' + E(p))).catch(() => []);
   if (t !== tab || !cur || cur.path !== p) return;
@@ -519,12 +565,14 @@ window.app = {
   // One at a time, in the order the requests were made.
   opens() { return opening = opening.then(opens).catch(report); }
 };
+let savedTabs = 0, frontTab = -1;
 let opening = (async () => {
   const b = await get('/api/boot');
-  ui = {...ui, ...b.ui}; vaults = b.vaults; look();
+  ui = {...ui, ...b.ui}; vaults = b.vaults; savedTabs = b.tabs; look();
 })();
 async function opens() {
   for (const o of await get('/api/opens')) {
+    if (o.restore != null) { frontTab = o.restore; await restoreTab(o.restore, true); continue; }
     const s = await loadSpace(o.space).catch(() => null); if (!s) continue;
     const shown = o.note && tabs.find(t => t.space === s && t.hist[t.at]?.path === o.note);
     if (shown) { await activate(shown); continue; }
@@ -544,3 +592,5 @@ async function opens() {
   ipc('ready');
 }
 app.opens();
+// The other tabs follow once the first note is on screen.
+opening = opening.then(restoreRest).catch(report);
