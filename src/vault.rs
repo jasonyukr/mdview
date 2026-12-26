@@ -133,7 +133,8 @@ pub fn read_text(p: &Path) -> std::io::Result<String> {
     Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
-/// Look and feel chosen in Obsidian: base theme, fonts, accent and the enabled CSS snippets.
+/// Look and feel chosen in Obsidian: base theme, fonts, accent, community theme and the enabled CSS
+/// snippets. `css` holds the theme, if any, and then the snippets, which may override it.
 pub fn appearance(root: &Path) -> serde_json::Value {
     let dir = root.join(".obsidian");
     let mut a: serde_json::Value = std::fs::read(dir.join("appearance.json"))
@@ -141,15 +142,18 @@ pub fn appearance(root: &Path) -> serde_json::Value {
         .and_then(|b| serde_json::from_slice(&b).ok())
         .filter(serde_json::Value::is_object)
         .unwrap_or_else(|| serde_json::json!({}));
-    let css: Vec<String> = a["enabledCssSnippets"]
+    let theme = a["cssTheme"].as_str().filter(|n| !n.is_empty() && !n.contains('/'));
+    let theme = theme.and_then(|n| read_text(&dir.join(format!("themes/{n}/theme.css"))).ok());
+    a["themed"] = theme.is_some().into();
+    let snippets = a["enabledCssSnippets"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|n| n.as_str())
         .filter(|n| !n.contains('/'))
         // Snippets that were deleted stay listed in Obsidian's settings.
-        .filter_map(|n| read_text(&dir.join(format!("snippets/{n}.css"))).ok())
-        .collect();
+        .filter_map(|n| read_text(&dir.join(format!("snippets/{n}.css"))).ok());
+    let css: Vec<String> = theme.into_iter().chain(snippets).collect();
     a["css"] = css.into();
     a
 }

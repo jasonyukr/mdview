@@ -314,3 +314,25 @@ fn hover_preview() {
     assert!(p("one ^x\n\ntwo", "^x").contains("one") && !p("one ^x\n\ntwo", "^x").contains("two"));
     assert!(p(&long, "").len() < 20_000);
 }
+
+#[test]
+fn html_blocks_are_wrapped_when_complete() {
+    has("<table><tr><td>a<br></td></tr></table>", "<div class=el-table><table>");
+    has("<!-- <b> --><div title='>'>x</div>", "<div class=el-div>");
+    has("<style>a>b{}</style>", "<div class=el-style>");
+    has("<details>\n\n**md**\n\n</details>", "<details>\n<div class=el-p>");
+    lacks("<details>\n\n**md**\n\n</details>", "el-details");
+}
+
+#[test]
+fn community_theme() {
+    let (t, _v) = vault(&[(".obsidian/themes/My Theme/theme.css", "a{}"), (".obsidian/snippets/s.css", "b{}")]);
+    let set = |s: &str| std::fs::write(t.0.join(".obsidian/appearance.json"), s).unwrap();
+    set(r#"{"cssTheme":"My Theme","enabledCssSnippets":["s"]}"#);
+    let a = mdview::vault::appearance(&t.0);
+    assert_eq!((&a["themed"], &a["css"]), (&true.into(), &vec!["a{}", "b{}"].into()));
+    set(r#"{"cssTheme":"","enabledCssSnippets":["s"]}"#);
+    assert_eq!(mdview::vault::appearance(&t.0)["themed"], false);
+    set(r#"{"cssTheme":"../../x"}"#);
+    assert_eq!(mdview::vault::appearance(&t.0)["themed"], false);
+}

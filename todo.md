@@ -37,9 +37,9 @@ In priority order. macOS comes first, and CSS support must not regress.
 - [x] **Hover preview** of internal links
 - [x] **Tag list** in the sidebar
 - [x] **Search operators**: `path:`, `file:`, `tag:`, `"exact phrase"`, `-not`
-- [ ] **Raw HTML blocks** have no `.el-*` wrapper
+- [x] **Raw HTML blocks** get an `.el-*` wrapper when they close every tag they open
 - [ ] **Mermaid diagrams** (none of the current notes use them)
-- [ ] **Community themes** (none active; Adwaita and Minimal are installed)
+- [x] **Community themes** (checked with Minimal and Adwaita; the latter only styles Linux)
 
 ## 4. Linux
 

@@ -47,6 +47,7 @@ function look() {
   document.body.classList.add(root.classList.contains('mac') ? 'mod-macos' : 'mod-linux');
   set('--fs', size() + 'px'); set('--accent', ob.accentColor);
   set('--text-font', quote(ob.textFontFamily)); set('--mono-font', quote(ob.monospaceFontFamily)); set('--ui-font', quote(ob.interfaceFontFamily));
+  document.body.classList.toggle('themed', !!ob.themed);
   document.body.classList.toggle('noside', !sideOn());
   document.body.classList.toggle('noaside', !ui.aside);
 }

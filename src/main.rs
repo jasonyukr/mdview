@@ -219,7 +219,7 @@ impl App {
                     return;
                 }
                 let config = base.join(".obsidian");
-                let style = |p: &PathBuf| p.starts_with(&config) && (p.starts_with(config.join("snippets")) || p.ends_with("appearance.json"));
+                let style = |p: &PathBuf| p.starts_with(&config) && (p.starts_with(config.join("snippets")) || p.starts_with(config.join("themes")) || p.ends_with("appearance.json"));
                 if e.paths.iter().any(style) {
                     let _ = tx.send(true);
                 } else if !e.paths.iter().all(hidden) {
@@ -401,7 +401,7 @@ impl App {
         let mut r = reply("text/html; charset=utf-8", html);
         let csp = format!(
             "default-src 'none'; script-src 'nonce-{}'; style-src 'unsafe-inline'; connect-src {ORIGIN}; \
-             img-src {ORIGIN} https: http: data:; media-src {ORIGIN} https:; frame-src {ORIGIN}; base-uri 'none'; form-action 'none'",
+             img-src {ORIGIN} https: http: data:; media-src {ORIGIN} https:; frame-src {ORIGIN}; font-src data:; base-uri 'none'; form-action 'none'",
             self.nonce
         );
         r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());

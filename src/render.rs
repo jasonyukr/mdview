@@ -35,6 +35,8 @@ re!(CALLOUT, r"^\[!([^\]\n]+)\]([+-]?)[ \t]*");
 re!(BAD_TAG, r"(?i)</?(script|iframe|frame|object|embed|link|meta|base|form)\b");
 re!(STYLE, r"(?is)<style\b[^>]*>(.*?)</style\s*>");
 re!(ROOT_SEL, r"(^|[{},;\s])(?:body|html|:root)(\s*[{,])");
+re!(HTML_SKIP, r"(?is)<!--.*?-->|(<(?:style|script)\b[^>]*>).*?(</(?:style|script)\s*>)");
+re!(HTML_TAG, r#"<(/?)([A-Za-z][A-Za-z0-9-]*)(?:[^<>"']|"[^"]*"|'[^']*')*?(/?)>"#);
 re!(HTML_SRC, r#"(?i)(<(?:img|video|audio|source)\b[^>]*?\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)')"#);
 re!(TEX_COMMAND, r"\\[A-Za-z]{2,}|\\[,{}|]");
 re!(BRACED_NAME, r"^\{[A-Za-z_][\w.\[\]]+\}");
@@ -491,7 +493,14 @@ impl Renderer<'_> {
                                 }
                             }
                             depth -= 1;
+                            let class = if depth == 0 { complete_html(&html) } else { None };
+                            if let Some(c) = &class {
+                                let _ = write!(self.out, "<div class=el-{c}>");
+                            }
                             self.raw_html(&html, note);
+                            if class.is_some() {
+                                self.out.push_str("</div>");
+                            }
                         }
                         Tag::List(Some(n)) => {
                             let _ = write!(self.out, "<ol start={n}>");
@@ -1171,8 +1180,29 @@ fn scalar(y: &Yaml) -> String {
     }
 }
 
-/// Obsidian's class for a top-level block. Raw HTML stays unwrapped, because a tag
-/// opened in one HTML block may be closed in a later one.
+/// The first tag of an HTML block that closes everything it opens. Others must not get a wrapper:
+/// `<details>` in one block may be closed in a later one, with Markdown between them.
+fn complete_html(html: &str) -> Option<String> {
+    const VOID: [&str; 13] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
+    let html = HTML_SKIP.replace_all(html, "$1$2");
+    let (mut open, mut first): (Vec<String>, _) = (vec![], None);
+    for c in HTML_TAG.captures_iter(&html) {
+        let name = c[2].to_ascii_lowercase();
+        if !c[1].is_empty() {
+            if open.pop()? != name {
+                return None;
+            }
+            continue;
+        }
+        first.get_or_insert_with(|| name.clone());
+        if !VOID.contains(&name.as_str()) && c[3].is_empty() {
+            open.push(name);
+        }
+    }
+    if open.is_empty() { first } else { None }
+}
+
+/// Obsidian's class for a top-level block; raw HTML is handled by `complete_html`.
 fn wrapper(e: &Event) -> Option<&'static str> {
     Some(match e {
         Event::Rule => "el-hr",
