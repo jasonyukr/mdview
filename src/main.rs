@@ -375,6 +375,11 @@ impl App {
                 }))
             }
             "/api/backlinks" => ok_json(json!(space.backlinks.lock().unwrap().get(arg("p")).cloned().unwrap_or_default())),
+            "/api/tags" => ok_json(json!(Vault::tag_counts(&space.links))),
+            "/api/preview" => {
+                let Some(rel) = v.get(arg("p")).filter(|p| is_note(p)) else { return gone() };
+                read_text(&v.abs(rel)).map_or_else(|_| gone(), |src| reply("text/html; charset=utf-8", render::preview(&v, rel, &src, arg("a"))))
+            }
             "/api/search" => {
                 let ticket = self.search.fetch_add(1, Ordering::Relaxed) + 1;
                 ok_json(json!(v.search(arg("q"), &self.search, ticket)))

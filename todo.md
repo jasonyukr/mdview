@@ -30,13 +30,13 @@ In priority order. macOS comes first, and CSS support must not regress.
 
 ## 3. Closer to Obsidian
 
-- [ ] **Math**: about 38 formulas in `main` contain TeX commands but show as plain text; find which commands are missing
-- [ ] **Shell and code text between `$` signs** treated as math (about 85 cases in `main`)
-- [ ] **Custom task states** such as `- [/]` and `- [-]`
-- [ ] **Inline footnotes** `^[text]`
-- [ ] **Hover preview** of internal links
-- [ ] **Tag list** in the sidebar
-- [ ] **Search operators**: `path:`, `tag:`, `"exact phrase"`
+- [x] **Math**: no TeX commands were missing; the failures were all shell and Java text between `$` signs
+- [x] **Shell and code text between `$` signs** is shown as text (about 1,870 cases across both vaults)
+- [x] **Custom task states** such as `- [/]` and `- [-]`
+- [x] **Inline footnotes** `^[text]`
+- [x] **Hover preview** of internal links
+- [x] **Tag list** in the sidebar
+- [x] **Search operators**: `path:`, `file:`, `tag:`, `"exact phrase"`, `-not`
 - [ ] **Raw HTML blocks** have no `.el-*` wrapper
 - [ ] **Mermaid diagrams** (none of the current notes use them)
 - [ ] **Community themes** (none active; Adwaita and Minimal are installed)

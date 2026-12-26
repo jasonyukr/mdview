@@ -19,6 +19,8 @@ It opens the last vault, or Obsidian's most recent one; `mdview <folder or note>
 Files opened from Finder or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser.
 PDFs, images, audio and video appear in the sidebar too and open inside the app; `![[file.pdf#page=3]]` embeds a PDF.
 
+Search takes several words, `"exact phrases"`, `path:`, `file:`, `tag:` and `-not`. Hovering over a link previews the note or section it leads to.
+
 On Linux the shortcuts use Ctrl instead of Cmd. If the window stays blank (seen with some NVIDIA drivers), start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
 **Development**

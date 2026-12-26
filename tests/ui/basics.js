@@ -12,6 +12,12 @@ test(async () => {
   await until('search', () => hits.querySelectorAll('.mv-hit').length === 1 && !!hits.querySelector('mark'));
   press(q, 'Enter'); await until('search opens the note at the match', () => shows('sub/Deep.md') && ranges.length === 1);
   press(q, 'Escape'); await until('escape leaves search', () => hits.hidden && !tree.hidden);
+  await until('tag list', () => !!$('tags').querySelector('[data-t="fruit"]'));
+  click($('tags').querySelector('[data-t="fruit"]')); await until('tag search', () => q.value === 'tag:fruit' && hits.querySelectorAll('.mv-hit').length === 2);
+  q.value = ''; search();
+  await go('Two.md'); await wait(100); doc.querySelector('a[data-n="sub/Deep.md"]').dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+  await until('hover preview of a section', () => !peek.hidden && peek.innerText.includes('needle') && !peek.innerText.includes('Deep'));
+  doc.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})); await until('preview goes away', () => peek.hidden);
   await go('One.md'); cmd('find'); $('f').value = 'line'; find(true);
   await until('find in note', () => $('fn').textContent === '1 of 80'); press($('f'), 'Enter', {shiftKey: true});
   await until('find wraps backwards', () => $('fn').textContent === '80 of 80' && sc.scrollTop > 0); press($('f'), 'Escape');
@@ -23,7 +29,7 @@ test(async () => {
   outside('add Late'); await until('missing link resolves', () => !!link('Late.md') && !!tree.querySelector('[data-n="Late.md"]'));
   await go('Callouts.md');
   await until('callout icons', () => doc.querySelectorAll('.callout-icon svg').length === 3 && !!doc.querySelector('[data-callout="tip"] .lucide-flame path') && !!doc.querySelector('.is-collapsed .callout-fold svg'));
-  doc.querySelector('details').open = true; await until('unfolds', () => !doc.querySelector('.is-collapsed'));
+  doc.querySelector('details.callout').open = true; await until('unfolds', () => !doc.querySelector('.is-collapsed'));
   outside('icons'); await until('snippets choose icons', () => !!doc.querySelector('[data-callout="tip"] .lucide-rocket path') && !!doc.querySelector('[data-callout="mine"] #own'));
   await go('Two.md');
   outside('snippet'); await until('snippet applies live', () => getComputedStyle(doc.querySelector('p')).textTransform === 'uppercase');

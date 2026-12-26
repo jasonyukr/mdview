@@ -40,8 +40,78 @@ pub struct Hit {
     pub lines: Vec<String>,
 }
 
-/// Raw link targets per note, reused across rescans when the file is unchanged.
-pub type LinkCache = Mutex<HashMap<String, (Stamp, Vec<String>)>>;
+/// Raw link targets and tags per note, reused across rescans when the file is unchanged.
+pub type LinkCache = Mutex<HashMap<String, (Stamp, Scan)>>;
+
+#[derive(Clone, Default)]
+pub struct Scan {
+    links: Vec<String>,
+    tags: Vec<String>,
+}
+
+/// One part of a search query. Everything is already case-folded.
+enum Term {
+    /// A word, or several in quotes.
+    Text(String),
+    Path(String),
+    File(String),
+    Tag(String),
+}
+
+/// `word "exact phrase" path:folder file:name tag:#tag -not`, as in Obsidian.
+fn parse_query(q: &str) -> Vec<(bool, Term)> {
+    static R: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(-?)(?:(path|file|tag):)?(?:"([^"]*)"?|(\S+))"#).unwrap());
+    R.captures_iter(&fold(q))
+        .filter_map(|c| {
+            let v = c.get(3).or(c.get(4)).map_or("", |m| m.as_str()).trim_end_matches('"').to_owned();
+            let t = match c.get(2).map(|m| m.as_str()) {
+                Some("path") => Term::Path(v),
+                Some("file") => Term::File(v),
+                Some("tag") => Term::Tag(v.trim_start_matches('#').to_owned()),
+                _ => Term::Text(v),
+            };
+            // An operator still being typed must not empty the results.
+            let (Term::Text(v) | Term::Path(v) | Term::File(v) | Term::Tag(v)) = &t;
+            (!v.is_empty() && !matches!(v.as_str(), "path:" | "file:" | "tag:")).then_some((!c[1].is_empty(), t))
+        })
+        .collect()
+}
+
+/// `#tags` in the text and `tags:` in the properties, without the `#`.
+pub fn tags(text: &str) -> Vec<String> {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)#([\p{L}\p{M}\p{N}_/\-]+)").unwrap());
+    static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^tags?:[ \t]*(.*(?:\n[ \t]*-[ \t].*)*)").unwrap());
+    let (mut out, mut fence) = (vec![], None);
+    let mut body = text;
+    if let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))
+        && let Some(end) = rest.find("\n---")
+    {
+        body = &rest[end + 4..];
+        if let Some(c) = KEY.captures(&rest[..end]) {
+            let list = c[1].split(['\n', ',', '[', ']', ' ']).map(|t| t.trim().trim_matches(['"', '\'', '#', '-']));
+            out.extend(list.filter(|t| !t.is_empty()).map(str::to_owned));
+        }
+    }
+    for line in body.lines() {
+        let t = line.trim_start_matches([' ', '\t', '>']);
+        let mark = ["```", "~~~"].into_iter().find(|m| t.starts_with(m));
+        if mark.is_some() && (fence.is_none() || fence == mark) {
+            fence = if fence.is_none() { mark } else { None };
+        }
+        if fence.is_some() || !line.contains('#') {
+            continue;
+        }
+        // Tags in `code` do not count.
+        for (i, part) in line.split('`').enumerate() {
+            if i % 2 == 0 {
+                out.extend(TAG.captures_iter(part).map(|c| c[1].to_owned()).filter(|t| t.chars().any(|c| !c.is_numeric())));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
 
 pub fn is_note(p: &str) -> bool {
     p.len() > 3 && p.is_char_boundary(p.len() - 3) && p[p.len() - 3..].eq_ignore_ascii_case(".md")
@@ -306,20 +376,20 @@ impl Vault {
     pub fn backlinks(&self, cache: &LinkCache) -> HashMap<String, Vec<String>> {
         let old = std::mem::take(&mut *cache.lock().unwrap());
         let notes: Vec<usize> = (0..self.files.len()).filter(|&i| is_note(&self.files[i])).collect();
-        let scanned: Vec<(String, (Stamp, Vec<String>))> = notes
+        let scanned: Vec<(String, (Stamp, Scan))> = notes
             .par_iter()
             .map(|&i| {
                 let (f, stamp) = (&self.files[i], self.stamps[i]);
                 let links = match old.get(f) {
                     Some((s, l)) if *s == stamp => l.clone(),
-                    _ => read_text(&self.abs(f)).map(|s| link_targets(&s)).unwrap_or_default(),
+                    _ => read_text(&self.abs(f)).map(|s| Scan { links: link_targets(&s), tags: tags(&s) }).unwrap_or_default(),
                 };
                 (f.clone(), (stamp, links))
             })
             .collect();
         let mut map: HashMap<String, Vec<String>> = HashMap::new();
-        for (from, (_, links)) in &scanned {
-            for l in links {
+        for (from, (_, scan)) in &scanned {
+            for l in &scan.links {
                 if let Some(to) = self.resolve(l, from)
                     && to != from
                 {
@@ -338,15 +408,38 @@ impl Vault {
         map
     }
 
+    /// Every tag with the number of notes using it, from the last `backlinks` run. Spellings that
+    /// differ only in case are one tag.
+    pub fn tag_counts(cache: &LinkCache) -> Vec<(String, usize)> {
+        let mut map: HashMap<String, (String, usize)> = HashMap::new();
+        for (_, scan) in cache.lock().unwrap().values() {
+            let mut own: Vec<_> = scan.tags.iter().map(|t| (fold(t), t)).collect();
+            own.dedup_by(|a, b| a.0 == b.0);
+            for (k, t) in own {
+                let e = map.entry(k).or_insert_with(|| (t.clone(), 0));
+                e.1 += 1;
+                if *t < e.0 {
+                    e.0 = t.clone();
+                }
+            }
+        }
+        let mut v: Vec<_> = map.into_values().collect();
+        v.sort_by_cached_key(|t| fold(&t.0));
+        v
+    }
+
     /// Every word must occur in the note's path or text; attachments are found by path. Gives up when `current` moves past `ticket`.
     pub fn search(&self, query: &str, current: &AtomicU64, ticket: u64) -> Vec<Hit> {
-        let words: Vec<String> = fold(query).split_whitespace().map(str::to_owned).collect();
-        if words.is_empty() {
+        let terms = parse_query(query);
+        if terms.is_empty() {
             return vec![];
         }
         let build = |w: &str| RegexBuilder::new(w).case_insensitive(true).build().unwrap();
-        let each: Vec<Regex> = words.iter().map(|w| build(&regex::escape(w))).collect();
-        let any = build(&words.iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join("|"));
+        // Compiled once: the text of each plain term.
+        let texts: Vec<Option<Regex>> = terms.iter().map(|(_, t)| if let Term::Text(w) = t { Some(build(&regex::escape(w))) } else { None }).collect();
+        let words: Vec<&str> = terms.iter().filter_map(|(not, t)| if let (false, Term::Text(w)) = (not, t) { Some(w.as_str()) } else { None }).collect();
+        let any = (!words.is_empty()).then(|| build(&words.iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join("|")));
+        let by_tag = terms.iter().any(|(_, t)| matches!(t, Term::Tag(_)));
         let mut hits: Vec<(bool, Hit)> = self
             .files
             .par_iter()
@@ -357,13 +450,29 @@ impl Vault {
                 }
                 let path = fold(f);
                 let stem = path.rsplit('/').next().unwrap();
-                let named = words.iter().all(|w| stem.contains(w.as_str()));
+                let named = words.iter().all(|w| stem.contains(w));
+                // The cheap conditions first: they save reading most files.
+                let cheap = terms.iter().all(|(not, t)| match t {
+                    Term::Path(w) => path.contains(w.as_str()) != *not,
+                    Term::File(w) => stem.contains(w.as_str()) != *not,
+                    _ => true,
+                });
+                if !cheap {
+                    return None;
+                }
                 let text = if is_note(f) { read_text(&self.abs(f)).ok()? } else { String::new() };
-                if !each.iter().zip(&words).all(|(r, w)| path.contains(w.as_str()) || r.is_match(&text)) {
+                let own: Vec<String> = if by_tag && is_note(f) { tags(&text).iter().map(|t| fold(t)).collect() } else { vec![] };
+                let all = terms.iter().zip(&texts).all(|((not, t), r)| match t {
+                    Term::Text(w) => (path.contains(w.as_str()) || r.as_ref().unwrap().is_match(&text)) != *not,
+                    // A tag includes those nested below it.
+                    Term::Tag(w) => own.iter().any(|t| t.strip_prefix(w.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))) != *not,
+                    _ => true,
+                });
+                if !all {
                     return None;
                 }
                 let (mut count, mut lines, mut line_end) = (0, vec![], 0);
-                for m in any.find_iter(&text).take(1000) {
+                for m in any.iter().flat_map(|r| r.find_iter(&text)).take(1000) {
                     count += 1;
                     if lines.len() < 3 && m.start() >= line_end {
                         let start = text[..m.start()].rfind('\n').map_or(0, |i| i + 1);

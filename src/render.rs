@@ -36,6 +36,11 @@ re!(BAD_TAG, r"(?i)</?(script|iframe|frame|object|embed|link|meta|base|form)\b")
 re!(STYLE, r"(?is)<style\b[^>]*>(.*?)</style\s*>");
 re!(ROOT_SEL, r"(^|[{},;\s])(?:body|html|:root)(\s*[{,])");
 re!(HTML_SRC, r#"(?i)(<(?:img|video|audio|source)\b[^>]*?\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)')"#);
+re!(TEX_COMMAND, r"\\[A-Za-z]{2,}|\\[,{}|]");
+re!(BRACED_NAME, r"^\{[A-Za-z_][\w.\[\]]+\}");
+re!(BRACES, r"[_^]\{[^{}]*\}");
+re!(LONG_NAME, r"[A-Za-z]{3,}|_[A-Za-z]{2,}|[A-Za-z]{2,}_");
+re!(TASK, r"^\[([^\]\n])\] ");
 re!(IMG_SIZE, r"^\s*(\d+)(?:x(\d+))?\s*$");
 
 #[derive(Serialize)]
@@ -79,6 +84,9 @@ pub fn slug(s: &str) -> String {
 /// `#Heading`, `#A#B` (last wins) or `#^block` -> element id.
 fn anchor_id(a: &str) -> String {
     let last = a.rsplit('#').next().unwrap_or(a).trim();
+    if last.starts_with("h:") {
+        return last.to_owned();
+    }
     match last.strip_prefix('^') {
         Some(b) => format!("^{}", b.to_ascii_lowercase()),
         None => format!("h:{}", slug(last)),
@@ -118,6 +126,17 @@ pub fn render(vault: &Vault, rel: &str, src: &str) -> Doc {
     r.doc
 }
 
+/// The start of a note, or the part named by an element id such as `h:heading`, for hover previews.
+pub fn preview(vault: &Vault, rel: &str, src: &str, id: &str) -> String {
+    let body = strip_comments(split_frontmatter(src).1);
+    let part = (!id.is_empty()).then(|| section(&body, id)).flatten().unwrap_or(&body);
+    // Cut between paragraphs, so the end is not a broken half of something.
+    let end = part.match_indices("\n\n").map(|m| m.0).take_while(|&i| i < 3000).last().filter(|_| part.len() > 3000);
+    let mut r = Renderer { vault, doc: Doc::default(), out: String::new(), stack: vec![(String::new(), String::new()), (rel.to_owned(), id.to_owned())], ids: HashMap::new() };
+    r.markdown(&part[..end.unwrap_or(part.len())], rel);
+    r.out
+}
+
 pub fn stem(rel: &str) -> &str {
     let n = rel.rsplit('/').next().unwrap();
     if is_note(n) { &n[..n.len() - 3] } else { n }
@@ -145,6 +164,46 @@ fn strip_comments(src: &str) -> Cow<'_, str> {
         return Cow::Borrowed(src);
     }
     // An unmatched %% stays literal rather than swallowing the rest of the note.
+    let marks = outside_code(src, "%%", true);
+    let mut out = String::with_capacity(src.len());
+    let mut last = 0;
+    for p in marks.chunks_exact(2) {
+        out.push_str(&src[last..p[0]]);
+        last = p[1] + 2;
+    }
+    out.push_str(&src[last..]);
+    Cow::Owned(out)
+}
+
+/// Turns `^[inline footnotes]` into ordinary ones.
+fn inline_footnotes(src: &str) -> Cow<'_, str> {
+    if !src.contains("^[") {
+        return Cow::Borrowed(src);
+    }
+    let (mut out, mut defs, mut last) = (String::with_capacity(src.len()), String::new(), 0);
+    for (i, p) in outside_code(src, "^[", false).into_iter().enumerate() {
+        if p < last || src[..p].ends_with('\\') {
+            continue;
+        }
+        let body = &src[p + 2..];
+        let body = &body[..body.find("\n\n").unwrap_or(body.len())];
+        let mut open = 1;
+        let end = body.char_indices().find(|&(_, c)| {
+            open += (c == '[') as i32 - (c == ']') as i32;
+            open == 0
+        });
+        let Some((end, _)) = end.filter(|e| e.0 > 0) else { continue };
+        let _ = write!(out, "{}[^mv-{i}]", &src[last..p]);
+        let _ = write!(defs, "\n\n[^mv-{i}]: {}", body[..end].replace('\n', " "));
+        last = p + 2 + end + 1;
+    }
+    out.push_str(&src[last..]);
+    out.push_str(&defs);
+    Cow::Owned(out)
+}
+
+/// Where `mark` occurs outside code. With `paired`, code between two marks does not count as code.
+fn outside_code(src: &str, mark: &str, paired: bool) -> Vec<usize> {
     let mut marks = vec![];
     let mut fence: Option<(u8, usize)> = None;
     let mut pos = 0;
@@ -159,18 +218,18 @@ fn strip_comments(src: &str) -> Cow<'_, str> {
                     fence = None;
                 }
             }
-            None if is_fence && marks.len() % 2 == 0 => fence = Some((c, run)),
+            None if is_fence && !(paired && marks.len() % 2 == 1) => fence = Some((c, run)),
             None => {
                 let b = line.as_bytes();
                 let mut i = 0;
                 while i < b.len() {
-                    if b[i] == b'`' && marks.len() % 2 == 0 {
+                    if b[i] == b'`' && !(paired && marks.len() % 2 == 1) {
                         let n = b[i..].iter().take_while(|&&x| x == b'`').count();
                         i += n;
                         if let Some(e) = line[i..].find(&"`".repeat(n)) {
                             i += e + n;
                         }
-                    } else if b[i..].starts_with(b"%%") {
+                    } else if b[i..].starts_with(mark.as_bytes()) {
                         marks.push(pos + i);
                         i += 2;
                     } else {
@@ -181,14 +240,35 @@ fn strip_comments(src: &str) -> Cow<'_, str> {
         }
         pos += line.len();
     }
-    let mut out = String::with_capacity(src.len());
-    let mut last = 0;
-    for p in marks.chunks_exact(2) {
-        out.push_str(&src[last..p[0]]);
-        last = p[1] + 2;
+    marks
+}
+
+/// Whether the text between single `$` signs is a formula. Notes about shells and Java are full of
+/// `$HOME/bin:$PATH` and `Outer$Inner$1`, which would otherwise come out as garbled maths.
+fn is_formula(t: &str) -> bool {
+    const NAMES: [&str; 26] = [
+        "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "log", "exp", "max", "min", "sup", "inf", "lim", "gcd", "lcm", "mod", "det", "dim",
+        "ker", "arg", "deg", "var", "cov",
+    ];
+    if TEX_COMMAND.is_match(t) {
+        return true;
     }
-    out.push_str(&src[last..]);
-    Cow::Owned(out)
+    // Letters of other alphabets, except Greek, belong to sentences.
+    if t.chars().any(|c| c.is_alphabetic() && !c.is_ascii() && !('\u{370}'..='\u{3ff}').contains(&c)) {
+        return false;
+    }
+    if t.contains(['\n', '"', '`', '#', ';', '@', '?', '&', '\u{a0}']) || t.ends_with(['/', ':', ',', '-', '=', '|', '.', '(', '[', '<', '+']) {
+        return false;
+    }
+    // Words are fine inside braces, as in `x_{max}`, unless the braces come first, as in `${VAR}/`.
+    if BRACED_NAME.is_match(t) {
+        return false;
+    }
+    let bare = BRACES.replace_all(t, "");
+    if t.len() <= 3 && t.bytes().all(|b| b.is_ascii_uppercase()) {
+        return true; // a triangle ABC
+    }
+    LONG_NAME.find_iter(&bare).all(|w| NAMES.contains(&w.as_str()))
 }
 
 /// The part of a note addressed by `#heading` or `#^block`.
@@ -265,6 +345,7 @@ impl Renderer<'_> {
     }
 
     fn markdown(&mut self, src: &str, note: &str) {
+        let src = &*inline_footnotes(src);
         let mut events = TextMergeWithOffset::new(Parser::new_ext(src, options()).into_offset_iter()).map(|(e, _)| e).peekable();
         let mut depth = 0usize; // block nesting
         let mut inline = 0usize; // inline nesting, so == never crosses tags
@@ -278,6 +359,7 @@ impl Renderer<'_> {
         let mut saved: Vec<(String, String)> = vec![];
         let mut refs: Vec<String> = vec![];
         let mut wrapped = false;
+        let mut item: Option<usize> = None; // output offset of an `<li>` nothing has followed yet
 
         while let Some(e) = events.next() {
             // Obsidian puts every top-level block in its own `div.el-*`; many snippets rely on it.
@@ -287,6 +369,24 @@ impl Renderer<'_> {
                 let _ = write!(self.out, "<div class={c}>");
                 wrapped = true;
             }
+            // `- [x]`, and any other character between the brackets, as many themes style them.
+            let fresh = item.take();
+            let e = match (fresh, e) {
+                (Some(at), Event::Text(t)) if TASK.is_match(&t) => {
+                    let state = t[1..].chars().next().unwrap();
+                    self.task(at, state);
+                    Event::Text(CowStr::from(t[3 + state.len_utf8()..].to_owned()))
+                }
+                (Some(at), Event::TaskListMarker(done)) => {
+                    self.task(at, if done { 'x' } else { ' ' });
+                    continue;
+                }
+                (Some(at), e @ Event::Start(Tag::Paragraph)) => {
+                    item = Some(at);
+                    e
+                }
+                (_, e) => e,
+            };
             match e {
                 Event::Start(tag) => {
                     let is_block = !matches!(tag, Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. });
@@ -398,13 +498,8 @@ impl Renderer<'_> {
                         }
                         Tag::List(None) => self.out.push_str("<ul>"),
                         Tag::Item => {
-                            if let Some(Event::TaskListMarker(done)) = events.peek() {
-                                let c = if *done { " checked" } else { "" };
-                                let _ = write!(self.out, "<li class=\"task-list-item{}\" data-task=\"{}\"><input class=task-list-item-checkbox type=checkbox disabled{c}>", if *done { " is-checked" } else { "" }, if *done { "x" } else { " " });
-                                events.next();
-                            } else {
-                                self.out.push_str("<li>");
-                            }
+                            item = Some(self.out.len());
+                            self.out.push_str("<li>");
                         }
                         Tag::FootnoteDefinition(name) => {
                             saved.push((name.to_string(), std::mem::take(&mut self.out)));
@@ -617,6 +712,40 @@ impl Renderer<'_> {
         }
     }
 
+    /// Makes the list item at `at` a task.
+    fn task(&mut self, at: usize, state: char) {
+        let done = state != ' ';
+        let mut li = format!("<li class=\"task-list-item{}\" data-task=\"", if done { " is-checked" } else { "" });
+        esc(state.encode_utf8(&mut [0; 4]), &mut li);
+        li.push_str("\">");
+        self.out.replace_range(at..at + "<li>".len(), &li);
+        self.out.push_str("<input class=task-list-item-checkbox type=checkbox disabled data-task=\"");
+        esc(state.encode_utf8(&mut [0; 4]), &mut self.out);
+        self.out.push_str(if done { "\" checked>" } else { "\">" });
+    }
+
+    /// Text that only looked like a formula: shown as written, with its formatting and links.
+    fn dollars(&mut self, t: &str, note: &str) {
+        self.out.push('$');
+        for (i, line) in t.split('\n').enumerate() {
+            if i > 0 {
+                self.out.push_str(if self.vault.strict_breaks { "\n" } else { "<br>" });
+            }
+            let ev: Vec<Event> = Parser::new_ext(line, options() - Options::ENABLE_MATH).collect();
+            let inline = match &ev[..] {
+                [Event::Start(Tag::Paragraph), mid @ .., Event::End(TagEnd::Paragraph)] => !mid.iter().any(|e| matches!(e, Event::Start(Tag::Paragraph))),
+                _ => false,
+            };
+            if inline {
+                let n = ev.len();
+                self.inlines(ev.into_iter().skip(1).take(n - 2).collect(), note);
+            } else {
+                self.text(line, &mut None, 0, false, &mut false);
+            }
+        }
+        self.out.push('$');
+    }
+
     fn simple(&mut self, e: Event, note: &str) {
         match e {
             Event::Code(t) => {
@@ -624,7 +753,8 @@ impl Renderer<'_> {
                 esc(&t, &mut self.out);
                 self.out.push_str("</code>");
             }
-            Event::InlineMath(t) => self.math(&t, false),
+            Event::InlineMath(t) if is_formula(&t) => self.math(&t, false),
+            Event::InlineMath(t) => self.dollars(&t, note),
             Event::DisplayMath(t) => self.math(&t, true),
             Event::InlineHtml(t) | Event::Html(t) => self.raw_html(&t, note),
             Event::SoftBreak | Event::HardBreak => self.out.push(' '),

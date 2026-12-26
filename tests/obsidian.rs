@@ -245,3 +245,72 @@ fn icons() {
     assert_eq!(mdview::icon("alert-triangle"), mdview::icon("triangle-alert"));
     assert_eq!(mdview::icon("no-such-icon"), None);
 }
+
+#[test]
+fn dollars_that_are_not_formulas() {
+    for t in ["PATH=$HOME/bin:$PATH", "Outer$Inner$1", "a ${NAME}/x ${B}", "$FOO and $BAR", "$A && b $C", "$1\nnext line$", "Map$Entry.get(Map.java:3)$x", "$IF_A$"] {
+        lacks(t, "<math");
+        lacks(t, "badmath");
+    }
+    has("PATH=$HOME/bin:$PATH", "PATH=$HOME/bin:$PATH");
+    has("$FOO **bold** [[dir/b]] $BAR", "$FOO <strong>bold</strong> <a class=internal-link data-n=\"dir/b.md\"");
+    has("$A|\nnext$", "$A|<br>next$");
+    for t in ["$x$", "$E=mc^2$", "$x_{max}$", "$\\alpha$", "$f(x) = \\sin x$", "$sin x + 1$", "$ABC$", "$O(n log n)$", "$5$", "$a_1, a_2$", "$\\{1, 2\\}$", "$n=10$"] {
+        has(t, "<math");
+    }
+}
+
+#[test]
+fn custom_tasks() {
+    has("- [/] half\n- [-] dropped", "<li class=\"task-list-item is-checked\" data-task=\"/\"><input class=task-list-item-checkbox type=checkbox disabled data-task=\"/\" checked>half");
+    has("- [ ] a\n\n- [>] b", "data-task=\"&gt;\"><p><input");
+    has("- [ ] open", "<li class=\"task-list-item\" data-task=\" \"><input class=task-list-item-checkbox type=checkbox disabled data-task=\" \">open");
+    lacks("- [a](https://x.y) z", "task-list-item");
+    lacks("- [ab] z", "task-list-item");
+}
+
+#[test]
+fn inline_footnotes() {
+    has("one^[see **this** and [[dir/b]]] two^[second]", "one<sup class=fn><a data-a=\"fn:1\" id=\"fnref:1\">1</a></sup> two<sup class=fn><a data-a=\"fn:2\"");
+    has("one^[see **this** [[dir/b]]]", "<li id=\"fn:1\"><p>see <strong>this</strong> <a class=internal-link");
+    has("`^[code]` and ^[", "<code>^[code]</code> and ^[");
+}
+
+#[test]
+fn search_operators() {
+    let (_t, v) = vault(&[
+        ("work/Plan.md", "---\ntags: [project/big, \"draft\"]\n---\nred apple pie"),
+        ("work/Log.md", "apple red #Project #123 `#code`\n```sh\n#fenced\n```\n"),
+        ("home/Plan.md", "---\ntags:\n  - project\n---\ngreen pear #한글/태그"),
+        ("home/pic.png", ""),
+    ]);
+    let find = |q: &str| v.search(q, &AtomicU64::new(0), 0).into_iter().map(|h| h.path).collect::<Vec<_>>();
+    assert_eq!(find("red apple").len(), 2);
+    assert_eq!(find("\"red apple\""), ["work/Plan.md"]);
+    assert_eq!(find("\"red app"), ["work/Plan.md"]);
+    assert_eq!(find("path:home"), ["home/Plan.md", "home/pic.png"]);
+    assert_eq!(find("file:plan apple"), ["work/Plan.md"]);
+    assert_eq!(find("tag:#project").len(), 3);
+    assert_eq!(find("tag:project/big"), ["work/Plan.md"]);
+    assert_eq!(find("tag:proj"), [""; 0]);
+    assert_eq!(find("tag:한글"), ["home/Plan.md"]);
+    assert_eq!(find("apple -path:log -pear"), ["work/Plan.md"]);
+    assert_eq!(find("apple path:"), find("apple"));
+    let cache = LinkCache::default();
+    v.backlinks(&cache);
+    let t: Vec<_> = Vault::tag_counts(&cache);
+    let t: Vec<_> = t.iter().map(|t| (t.0.as_str(), t.1)).collect();
+    assert_eq!(t, [("draft", 1), ("Project", 2), ("project/big", 1), ("한글/태그", 1)]);
+}
+
+#[test]
+fn hover_preview() {
+    let long = "para\n\n".repeat(2000);
+    let (_t, v) = vault(&[("a.md", ""), ("b.md", "")]);
+    let p = |s: &str, id: &str| mdview::render::preview(&v, "b.md", s, id);
+    assert!(p("---\nx: 1\n---\n# Top\ntext\n## Two\nsecond", "").contains("text"));
+    let h = p("# Top\ntext\n## Two Parts\nsecond\n## Three\nthird", "h:two-parts");
+    assert!(h.contains("second") && !h.contains("text") && !h.contains("third"), "{h}");
+    assert!(p("one ^x\n\ntwo", "^x").contains("one") && !p("one ^x\n\ntwo", "^x").contains("two"));
+    assert!(p(&long, "").len() < 20_000);
+}

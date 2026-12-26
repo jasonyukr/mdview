@@ -266,7 +266,7 @@ function useSpace() {
   const s = tab.space;
   $('vault').textContent = nfc(s.name);
   document.body.classList.toggle('readable', s.readable);
-  q.value = ''; search(); restyle(s.look); setNotes(s); buildTree();
+  q.value = ''; search(); restyle(s.look); setNotes(s); buildTree(); drawTags();
 }
 function closeTab(t) {
   const i = tabs.indexOf(t); if (i < 0) return;
@@ -376,13 +376,50 @@ doc.addEventListener('click', e => {
     e.preventDefault(); const d = a.dataset;
     if (d.n) follow(e, d.n, d.a); else if (d.a) jump(d.a, 0, seq);
     else if (d.ext) ipc('url', d.ext); else if (d.f) ipc('file', d.f);
-    else if (a.classList.contains('tag')) { q.value = a.textContent; search(); }
+    else if (a.classList.contains('tag')) byTag(a.textContent.slice(1));
     else if (/^(https?|mailto):/i.test(a.getAttribute('href') || '')) ipc('url', a.getAttribute('href'));
     return;
   }
   if (e.target.tagName === 'IMG') { const i = new Image(); i.src = e.target.src; $('zoom').className = ''; $('zoom').replaceChildren(i); $('zoom').hidden = false; }
 });
 $('zoom').onclick = e => { if (e.target.tagName === 'IMG' && !$('zoom').classList.contains('full')) $('zoom').classList.add('full'); else $('zoom').hidden = true; };
+
+// ---------- tags
+const byTag = t => { q.value = 'tag:' + t; search(); };
+async function drawTags() {
+  const s = tab.space, l = await get(api('tags')).catch(() => []);
+  if (tab?.space !== s) return;
+  $('tags').hidden = !l.length; $('tags').firstChild.textContent = `Tags (${l.length})`;
+  $('tags').lastChild.replaceChildren(...l.map(([t, n]) => { const b = el('button', 'mv-row', nfc(t)); b.dataset.t = t; b.append(el('i', '', n)); return b; }));
+}
+$('tags').addEventListener('toggle', () => { ui.tags = $('tags').open; save(); });
+$('tags').onclick = e => { const b = e.target.closest('.mv-row'); if (b) byTag(b.dataset.t); };
+
+// ---------- hover preview
+const peek = $('peek'); let peekT, peekOn = null;
+const unpeek = () => { clearTimeout(peekT); peek.hidden = true; peekOn = null; };
+document.addEventListener('mouseover', e => {
+  const a = e.target.closest('#doc a[data-n],#peek a[data-n]');
+  if (a === peekOn && a) return;
+  clearTimeout(peekT);
+  if (e.target.closest('#peek')) return;
+  // A moment to move from the link into the preview.
+  if (!a) { if (!peek.hidden) peekT = setTimeout(unpeek, 250); peekOn = null; return; }
+  peekOn = a; peekT = setTimeout(() => showPeek(a), peek.hidden ? 450 : 150);
+});
+async function showPeek(a) {
+  const t = tab, d = a.dataset; if (t.space.media[d.n]) return unpeek();
+  const r = await fetch(api('preview', '&p=' + E(d.n) + (d.a ? '&a=' + E(d.a) : ''))); if (!r.ok || peekOn !== a || t !== tab) return;
+  const box = el('div', 'markdown-preview-view markdown-rendered'); box.innerHTML = await r.text();
+  if (peekOn !== a) return;
+  // Ids stay unique to the note itself.
+  box.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+  peek.replaceChildren(...(d.a ? [] : [el('h3', '', title(d.n))]), box); peek.hidden = false; peek.scrollTop = 0;
+  const at = a.getClientRects()[0], h = peek.offsetHeight, w = peek.offsetWidth;
+  peek.style.left = Math.max(8, Math.min(at.left, innerWidth - w - 8)) + 'px';
+  peek.style.top = (at.bottom + h + 8 < innerHeight ? at.bottom + 4 : Math.max(8, at.top - h - 4)) + 'px';
+}
+sc.addEventListener('scroll', unpeek, {passive: true}); document.addEventListener('click', e => { const a = e.target.closest('#peek a[data-n]'); if (a) { e.preventDefault(); follow(e, a.dataset.n, a.dataset.a); } if (a || !e.target.closest('#peek')) unpeek(); }, true);
 
 // ---------- vault search
 let st, sn = 0;
@@ -393,13 +430,15 @@ function mark(node, words) {
   for (const m of s.matchAll(re)) { out.push(s.slice(l, m.index), el('mark', '', m[0])); l = m.index + m[0].length; }
   node.replaceChildren(...out, s.slice(l)); return node;
 }
+/** The words and phrases to highlight, without operators such as `path:` and `-not`. */
+const plainWords = s => [...s.matchAll(/(-?)(?:(path|file|tag):)?(?:"([^"]*)"?|(\S+))/gi)].filter(m => !m[1] && !m[2] && !/^(path|file|tag):$/i.test(m[4])).map(m => m[3] ?? m[4]).filter(Boolean);
 async function search() {
   const s = nfc(q.value.trim()), n = ++sn;
   if (!s) { hits.hidden = true; tree.hidden = false; return; }
+  const words = plainWords(s);
   if (!sideOn()) cmd('side');
   const r = await get(api('search', '&q=' + E(s))).catch(() => []);
   if (n !== sn) return;
-  const words = s.split(/\s+/);
   tree.hidden = true; hits.hidden = false; hits.scrollTop = 0;
   hits.replaceChildren(...(r.length ? r.map(h => {
     const b = el('button', 'mv-hit'), t = el('b'); b.dataset.n = h.path;
@@ -407,14 +446,14 @@ async function search() {
     if (folder(h.path)) b.append(el('small', '', folder(h.path)));
     for (const l of h.lines) b.append(mark(el('p', '', l), words));
     return b;
-  }) : [el('div', 'mv-none', `No notes contain “${s}”`)]));
+  }) : [el('div', 'mv-none', words.length ? `No notes contain “${s}”` : 'No notes match')]));
 }
 async function pick(b, e) {
   if (!b) return;
   hits.querySelector('.on')?.classList.remove('on'); b.classList.add('on');
   await follow(e, b.dataset.n);
   // Take the reader to the first match.
-  $('f').value = q.value.trim().split(/\s+/)[0]; await loading; find(true);
+  $('f').value = plainWords(nfc(q.value))[0] || ''; await loading; find(true);
 }
 hits.onclick = e => pick(e.target.closest('.mv-hit'), e);
 q.onkeydown = e => {
@@ -555,6 +594,7 @@ for (const d of document.querySelectorAll('.drag')) d.addEventListener('mousedow
 });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.isComposing) return;
+  unpeek();
   if (!$('zoom').hidden) $('zoom').hidden = true; else if (!$('menu').hidden) $('menu').hidden = true;
   else if (!$('findbar').hidden) closeFind(); else unpaint();
 });
@@ -587,7 +627,7 @@ window.app = {
     for (const s of spaces.values()) s.look = await get('/api/look?v=' + s.id).catch(() => s.look);
     if (tab) restyle(tab.space.look);
   },
-  linksReady(id) { if (cur && tab.space.id === id) links(); },
+  linksReady(id) { if (tab?.space.id !== id) return; drawTags(); if (cur) links(); },
   async changed(id, files, list) {
     const s = spaces.get(id); if (!s) return;
     if (list) Object.assign(s, await get('/api/files?v=' + id).catch(() => ({})));
@@ -605,7 +645,7 @@ window.app = {
 let savedTabs = 0, frontTab = -1;
 let opening = (async () => {
   const b = await get('/api/boot');
-  ui = {...ui, ...b.ui}; vaults = b.vaults; savedTabs = b.tabs; look();
+  ui = {...ui, ...b.ui}; vaults = b.vaults; $('tags').open = !!ui.tags; savedTabs = b.tabs; look();
 })();
 async function opens() {
   for (const o of await get('/api/opens')) {
