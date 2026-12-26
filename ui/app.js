@@ -14,6 +14,9 @@ let hist = [], at = -1, loading = Promise.resolve();
 let ui = {theme: null, fs: null, side: true, aside: true, props: false, last: {}, open: {}};
 
 let ob = {}; // appearance chosen in Obsidian
+// A single file opened from outside a vault starts without the sidebar; showing it there is not saved.
+let looseSide = false;
+const sideOn = () => vault?.loose ? looseSide : ui.side;
 let saveT;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => ipc('ui', '', ui), 300); };
 const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -41,7 +44,7 @@ function look() {
   document.body.classList.add(root.classList.contains('mac') ? 'mod-macos' : 'mod-linux');
   set('--fs', size() + 'px'); set('--accent', ob.accentColor);
   set('--text-font', quote(ob.textFontFamily)); set('--mono-font', quote(ob.monospaceFontFamily)); set('--ui-font', quote(ob.interfaceFontFamily));
-  document.body.classList.toggle('noside', !ui.side);
+  document.body.classList.toggle('noside', !sideOn());
   document.body.classList.toggle('noaside', !ui.aside);
 }
 dark.addEventListener('change', look);
@@ -241,7 +244,7 @@ function mark(node, words) {
 async function search() {
   const s = nfc(q.value.trim()), n = ++sn;
   if (!s) { hits.hidden = true; tree.hidden = false; return; }
-  if (!ui.side) cmd('side');
+  if (!sideOn()) cmd('side');
   const r = await get('/api/search?q=' + E(s)).catch(() => []);
   if (n !== sn) return;
   const words = s.split(/\s+/);
@@ -375,12 +378,12 @@ document.addEventListener('click', () => { $('menu').hidden = true; });
 function cmd(c) {
   switch (c) {
     case 'quick': $('palette').hidden = false; $('p').value = ''; suggest(); $('p').focus(); break;
-    case 'search': if (!ui.side) cmd('side'); q.focus(); q.select(); break;
+    case 'search': if (!sideOn()) cmd('side'); q.focus(); q.select(); break;
     case 'find': $('findbar').hidden = false; { const s = String(getSelection()).trim(); if (s && !s.includes('\n')) $('f').value = s; } $('f').focus(); $('f').select(); find(true); break;
     case 'pick': case 'quit': ipc(c); break;
     case 'back': step(-1); break;
     case 'forward': step(1); break;
-    case 'side': ui.side = !ui.side; look(); save(); break;
+    case 'side': if (vault?.loose) looseSide = !looseSide; else { ui.side = !ui.side; save(); } look(); break;
     case 'aside': ui.aside = !ui.aside; look(); save(); spy(); break;
     case 'theme': ui.theme = root.classList.contains('dark') ? 'light' : 'dark'; if (ui.theme === obBase()) ui.theme = null; look(); save(); break;
     case 'bigger': case 'smaller': ui.fs = Math.min(26, Math.max(11, size() + (c === 'bigger' ? 1 : -1))); look(); save(); break;
@@ -426,21 +429,25 @@ window.app = {
     else if (cur && !notes.includes(cur.path)) { ++seq; blank('This note was moved or deleted'); }
     if (q.value.trim()) search();
   },
-  async boot() {
-    const b = await get('/api/boot');
-    ui = {...ui, ...b.ui}; vaults = b.vaults; restyle(b.look);
-    if (!b.vault) {
-      $('vault').textContent = 'No vault';
-      const o = el('button', '', 'Open folder…'); o.onclick = () => ipc('pick');
-      blank('Open a folder of Markdown notes', [o]); return ipc('ready');
-    }
-    if (!vault || vault.root !== b.vault.root) { hist = []; at = -1; cur = null; q.value = ''; search(); }
-    vault = b.vault; $('vault').textContent = nfc(vault.name);
-    document.body.classList.toggle('readable', vault.readable);
-    setNotes(b.notes); buildTree(); nav();
-    const p = b.open || (cur ? null : notes.includes(ui.last[vault.root]) ? ui.last[vault.root] : notes[0]);
-    if (p) await go(p); else if (!cur) blank('No Markdown notes in this folder');
-    ipc('ready');
-  }
+  // One at a time: at launch the page's own call and a file from Finder can coincide,
+  // and only the first of them is told which note to open.
+  boot() { return booting = booting.catch(() => {}).then(boot); }
 };
+let booting = Promise.resolve();
+async function boot() {
+  const b = await get('/api/boot');
+  ui = {...ui, ...b.ui}; vaults = b.vaults; restyle(b.look);
+  if (!b.vault) {
+    $('vault').textContent = 'No vault';
+    const o = el('button', '', 'Open folder…'); o.onclick = () => ipc('pick');
+    blank('Open a folder of Markdown notes', [o]); return ipc('ready');
+  }
+  if (!vault || vault.root !== b.vault.root) { hist = []; at = -1; cur = null; q.value = ''; search(); looseSide = false; }
+  vault = b.vault; look(); $('vault').textContent = nfc(vault.name);
+  document.body.classList.toggle('readable', vault.readable);
+  setNotes(b.notes); buildTree(); nav();
+  const p = b.open || (cur ? null : notes.includes(ui.last[vault.root]) ? ui.last[vault.root] : notes[0]);
+  if (p) await go(p); else if (!cur) blank('No Markdown notes in this folder');
+  ipc('ready');
+}
 app.boot();

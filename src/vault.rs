@@ -17,6 +17,10 @@ pub struct Stamp(pub SystemTime, pub u64);
 pub struct Vault {
     pub root: PathBuf,
     pub name: String,
+    /// Set when a single note outside any vault was opened.
+    pub loose: Option<String>,
+    /// The vault whose `.obsidian` folder applies; differs from `root` only for loose notes.
+    pub settings: PathBuf,
     /// Paths relative to the root, `/`-separated, exactly as stored on disk.
     pub files: Vec<String>,
     stamps: Vec<Stamp>,
@@ -67,10 +71,17 @@ pub fn appearance(root: &Path) -> serde_json::Value {
     a
 }
 
-/// The nearest ancestor holding `.obsidian`, or the file's own folder.
-pub fn root_for(path: &Path) -> PathBuf {
+/// Where a path belongs: its vault, or for a note outside any vault, `loose` with the
+/// enclosing repository (so `../images` links work) or simply the note's own folder.
+pub fn root_for(path: &Path) -> (PathBuf, bool) {
     let dir = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
-    dir.ancestors().find(|d| d.join(".obsidian").is_dir()).unwrap_or(dir).to_path_buf()
+    if let Some(v) = dir.ancestors().find(|d| d.join(".obsidian").is_dir()) {
+        return (v.to_path_buf(), false);
+    }
+    if path.is_dir() {
+        return (dir.to_path_buf(), false);
+    }
+    (dir.ancestors().find(|d| d.join(".git").exists()).unwrap_or(dir).to_path_buf(), true)
 }
 
 impl Vault {
@@ -95,7 +106,73 @@ impl Vault {
             })
         });
         drop(tx);
-        let mut all: Vec<_> = rx.into_iter().collect();
+        Self::build(root, rx.into_iter().collect(), None, root)
+    }
+
+    /// A single note outside a vault: index the notes beside it and whatever it links to,
+    /// never the whole folder tree, which could be someone's home directory. Reading settings
+    /// and snippets come from the vault at `settings`.
+    pub fn open_loose(root: &Path, note: &str, settings: &Path) -> Vault {
+        const LIMIT: usize = 500;
+        static SRC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<(?:img|video|audio|source)\b[^>]*?\ssrc\s*=\s*["']([^"']+)"#).unwrap());
+        let stamp = |rel: &str| {
+            let m = std::fs::metadata(root.join(rel)).ok().filter(|m| m.is_file())?;
+            Some(Stamp(m.modified().ok()?, m.len()))
+        };
+        let mut found: HashMap<String, Stamp> = HashMap::new();
+        let dir = note.rsplit_once('/').map_or("", |x| x.0);
+        for e in std::fs::read_dir(root.join(dir)).into_iter().flatten().flatten() {
+            if let Some(n) = e.file_name().to_str()
+                && is_note(n)
+                && !n.starts_with('.')
+                && let Some(rel) = join(dir, n)
+                && let Some(s) = stamp(&rel)
+            {
+                found.insert(rel, s);
+            }
+        }
+        found.extend(stamp(note).map(|s| (note.to_owned(), s)));
+        let mut queue = vec![note.to_owned()];
+        while let Some(from) = queue.pop() {
+            let Ok(text) = read_text(&root.join(&from)) else { continue };
+            let dir = from.rsplit_once('/').map_or("", |x| x.0);
+            let html = SRC.captures_iter(&text).map(|c| decode(&c[1])).filter(|u| !is_external(u));
+            for t in link_targets(&text).into_iter().chain(html) {
+                for t in [format!("{t}.md"), t] {
+                    if found.len() < LIMIT
+                        && let Some(rel) = join(dir, &t)
+                        && !rel.split('/').any(|c| c.starts_with('.'))
+                        && !found.contains_key(&rel)
+                        && let Some(s) = stamp(&rel)
+                    {
+                        if is_note(&rel) {
+                            queue.push(rel.clone());
+                        }
+                        found.insert(rel, s);
+                    }
+                }
+            }
+        }
+        Self::build(root, found.into_iter().collect(), Some(note.to_owned()), settings)
+    }
+
+    /// Index again the same way it was opened.
+    pub fn reopen(&self) -> Vault {
+        match &self.loose {
+            Some(n) => Self::open_loose(&self.root, n, &self.settings),
+            None => Self::open(&self.root),
+        }
+    }
+
+    /// Folders holding indexed files, for watching a loose note without its whole tree.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let mut v: Vec<_> = self.files.iter().filter_map(|f| self.abs(f).parent().map(Path::to_path_buf)).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    fn build(root: &Path, mut all: Vec<(String, Stamp)>, loose: Option<String>, settings: &Path) -> Vault {
         all.par_sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let (files, stamps): (Vec<_>, Vec<_>) = all.into_iter().unzip();
         let mut by_path = HashMap::with_capacity(files.len());
@@ -105,7 +182,7 @@ impl Vault {
             by_name.entry(key.rsplit('/').next().unwrap().to_owned()).or_default().push(i as u32);
             by_path.insert(key, i as u32);
         }
-        let cfg: serde_json::Value = std::fs::read(root.join(".obsidian/app.json"))
+        let cfg: serde_json::Value = std::fs::read(settings.join(".obsidian/app.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -113,6 +190,8 @@ impl Vault {
         Vault {
             name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             root: root.to_path_buf(),
+            loose,
+            settings: settings.to_path_buf(),
             stamps,
             by_path,
             by_name,

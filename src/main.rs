@@ -43,7 +43,7 @@ struct App {
     /// Counts vault switches, so work started for an older vault is dropped.
     epoch: AtomicU64,
     /// Note requested by path (command line, Finder); handed out once.
-    pending: Mutex<Option<String>>,
+    pending: Mutex<Option<(PathBuf, String)>>,
     docs: Mutex<VecDeque<(u64, Arc<Doc>)>>,
     next_doc: AtomicU64,
     search: AtomicU64,
@@ -77,36 +77,48 @@ impl App {
     /// Open a folder, or a note together with the vault around it.
     fn open(self: &Arc<Self>, path: &Path, notify_page: bool) {
         let Ok(path) = path.canonicalize() else { return };
-        let root = root_for(&path);
+        let (root, loose) = root_for(&path);
         let note = path.is_file().then(|| path.strip_prefix(&root).unwrap().to_string_lossy().into_owned());
-        *self.pending.lock().unwrap() = note.clone();
-        {
+        *self.pending.lock().unwrap() = note.clone().map(|n| (root.clone(), n));
+        let epoch = {
             let mut s = self.slot.lock().unwrap();
             if let Slot::Ready(v) = &*s
                 && v.root == root
+                && v.loose.is_some() == loose
                 && note.as_ref().is_none_or(|n| v.get(n).is_some())
             {
                 drop(s);
                 return self.send(Msg::Js("app.boot()".into()));
             }
             *s = Slot::Loading;
+            self.epoch.fetch_add(1, Ordering::SeqCst) + 1
+        };
+        if !loose {
+            self.save(|c| c["vault"] = json!(root));
         }
-        let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        self.save(|c| c["vault"] = json!(root));
         let app = self.clone();
         std::thread::spawn(move || {
-            let v = Arc::new(Vault::open(&root));
-            if app.epoch.load(Ordering::SeqCst) != epoch {
-                return;
+            let v = Arc::new(match &note {
+                Some(n) if loose => {
+                    let last = app.config.lock().unwrap()["vault"].as_str().map(PathBuf::from);
+                    Vault::open_loose(&root, n, last.as_deref().unwrap_or(&root))
+                }
+                _ => Vault::open(&root),
+            });
+            {
+                let mut s = app.slot.lock().unwrap();
+                if app.epoch.load(Ordering::SeqCst) != epoch {
+                    return;
+                }
+                app.links.lock().unwrap().clear();
+                app.backlinks.lock().unwrap().clear();
+                *s = Slot::Ready(v.clone());
             }
-            app.links.lock().unwrap().clear();
-            app.backlinks.lock().unwrap().clear();
-            *app.slot.lock().unwrap() = Slot::Ready(v.clone());
             app.loaded.notify_all();
             if notify_page {
                 app.send(Msg::Js("app.boot()".into()));
             }
-            app.watch(epoch, &root);
+            app.watch(epoch, &v);
             app.link_index(&v, epoch);
         });
     }
@@ -119,7 +131,8 @@ impl App {
         }
     }
 
-    fn watch(self: &Arc<Self>, epoch: u64, root: &Path) {
+    fn watch(self: &Arc<Self>, epoch: u64, v: &Vault) {
+        let root = v.root.as_path();
         let (tx, rx) = mpsc::channel();
         let base = root.to_path_buf();
         let Ok(mut w) = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
@@ -141,11 +154,15 @@ impl App {
         }) else {
             return;
         };
-        if w.watch(root, RecursiveMode::Recursive).is_err() {
+        if v.loose.is_some() {
+            for d in v.folders() {
+                let _ = w.watch(&d, RecursiveMode::NonRecursive);
+            }
+        } else if w.watch(root, RecursiveMode::Recursive).is_err() {
             return;
         }
         *self.watcher.lock().unwrap() = Some(w);
-        let (app, root) = (self.clone(), root.to_path_buf());
+        let app = self.clone();
         // Ends when the watcher (and its sender) is replaced.
         std::thread::spawn(move || {
             while let Ok(first) = rx.recv() {
@@ -160,7 +177,11 @@ impl App {
                 if !notes {
                     continue;
                 }
-                let new = Arc::new(Vault::open(&root));
+                let Some(now) = app.vault() else { return };
+                if app.epoch.load(Ordering::SeqCst) != epoch {
+                    return;
+                }
+                let new = Arc::new(now.reopen());
                 {
                     let mut s = app.slot.lock().unwrap();
                     if app.epoch.load(Ordering::SeqCst) != epoch {
@@ -211,14 +232,15 @@ impl App {
             let Some(v) = self.vault() else {
                 return ok_json(json!({"vault": null, "vaults": obsidian_vaults(), "ui": self.config.lock().unwrap()["ui"]}));
             };
-            let open = self.pending.lock().unwrap().take();
+            // A request for another vault stays queued until that one is loaded.
+            let open = self.pending.lock().unwrap().take_if(|p| p.0 == v.root).map(|p| p.1);
             return ok_json(json!({
-                "vault": {"name": v.name, "root": v.root, "readable": v.readable_width},
+                "vault": {"name": v.name, "root": v.root, "readable": v.readable_width, "loose": v.loose.is_some()},
                 "notes": v.notes().collect::<Vec<_>>(),
                 "vaults": obsidian_vaults(),
                 "ui": self.config.lock().unwrap()["ui"],
                 "open": open,
-                "look": appearance(&v.root),
+                "look": appearance(&v.settings),
             }));
         }
         if path == "/api/chunk" {
@@ -233,7 +255,7 @@ impl App {
         }
         let Some(v) = self.vault() else { return gone() };
         if path == "/api/look" {
-            return ok_json(appearance(&v.root));
+            return ok_json(appearance(&v.settings));
         }
         match path {
             "/api/notes" => ok_json(json!(v.notes().collect::<Vec<_>>())),
@@ -457,8 +479,14 @@ fn main() {
         .unwrap_or_else(|| json!({}));
     let mut seed = [0u8; 16];
     getrandom::fill(&mut seed).expect("system randomness");
+    let first = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+        .or_else(|| config["vault"].as_str().map(PathBuf::from).filter(|p| p.is_dir()))
+        .or_else(|| obsidian_vaults().first().map(PathBuf::from));
     let app = Arc::new(App {
-        slot: Mutex::new(Slot::Empty),
+        slot: Mutex::new(if first.is_some() { Slot::Loading } else { Slot::Empty }),
         loaded: Condvar::new(),
         epoch: AtomicU64::new(0),
         pending: Mutex::default(),
@@ -474,15 +502,13 @@ fn main() {
         proxy: Mutex::new(proxy.clone()),
     });
 
-    // Start indexing before the window exists; the two overlap.
-    let first = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .filter(|p| p.exists())
-        .or_else(|| config["vault"].as_str().map(PathBuf::from).filter(|p| p.is_dir()))
-        .or_else(|| obsidian_vaults().first().map(PathBuf::from));
-    if let Some(p) = first {
-        app.open(&p, false);
+    // Finder hands over a double-clicked file only once the event loop runs, so on macOS the
+    // default vault waits for that; a path on the command line can start right away.
+    let mut fallback = first;
+    if std::env::args_os().len() > 1 || !cfg!(target_os = "macos") {
+        if let Some(p) = fallback.take() {
+            app.open(&p, false);
+        }
     }
     std::thread::spawn(render::warm_up);
 
@@ -566,7 +592,13 @@ fn main() {
             #[cfg(target_os = "macos")]
             Event::Opened { urls } => {
                 if let Some(p) = urls.iter().find_map(|u| u.to_file_path().ok()) {
+                    fallback = None;
                     app.open(&p, true);
+                }
+            }
+            Event::MainEventsCleared => {
+                if let Some(p) = fallback.take() {
+                    app.open(&p, false);
                 }
             }
             Event::UserEvent(m) => match m {

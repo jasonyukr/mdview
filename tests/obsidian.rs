@@ -190,3 +190,23 @@ fn wrappers_stay_balanced() {
     let h = html(src);
     assert_eq!(h.matches("<div").count(), h.matches("</div>").count(), "{h}");
 }
+#[test]
+fn loose_note_does_not_index_the_tree() {
+    use mdview::vault::root_for;
+    let d = std::env::temp_dir().canonicalize().unwrap().join(format!("mdview-loose-{}", std::process::id()));
+    let _t = Tmp(d.clone());
+    for (p, s) in [
+        ("docs/a.md", "[x](sub/b.md) ![](../img/p.png) <img src='q.png'> [s](../.ssh/key) [up](../../outside.md)"),
+        ("docs/side.md", ""), ("docs/sub/b.md", "[c](c.md)"), ("docs/sub/c.md", ""), ("docs/q.png", ""),
+        ("img/p.png", ""), ("img/unrelated.png", ""), ("other/deep/z.md", ""), (".ssh/key", ""), (".git/HEAD", ""),
+    ] {
+        std::fs::create_dir_all(d.join(p).parent().unwrap()).unwrap();
+        std::fs::write(d.join(p), s).unwrap();
+    }
+    assert_eq!(root_for(&d.join("docs/a.md")), (d.clone(), true));
+    let v = Vault::open_loose(&d, "docs/a.md", &d);
+    assert_eq!(v.files, ["docs/a.md", "docs/q.png", "docs/side.md", "docs/sub/b.md", "docs/sub/c.md", "img/p.png"]);
+    assert!(render(&v, "docs/a.md", "![](../img/p.png)").chunks[0].contains("/file/img/p.png"));
+    assert_eq!(v.reopen().files, v.files);
+    assert_eq!(root_for(&d), (d.clone(), false));
+}
