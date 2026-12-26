@@ -84,7 +84,8 @@ fn run(t: &Tmp, script: &str, args: &[PathBuf], outside: impl Fn(&str)) -> Vec<S
             outside(step);
         }
         log.push(line.to_owned());
-        if line == "DONE" {
+        // A script that does not even parse never gets to DONE.
+        if line == "DONE" || line.starts_with("SyntaxError") {
             break;
         }
     }
