@@ -30,7 +30,10 @@ test(async () => {
   await go('Callouts.md');
   await until('callout icons', () => doc.querySelectorAll('.callout-icon svg').length === 3 && !!doc.querySelector('[data-callout="tip"] .lucide-flame path') && !!doc.querySelector('.is-collapsed .callout-fold svg'));
   doc.querySelector('details.callout').open = true; await until('unfolds', () => !doc.querySelector('.is-collapsed'));
-  outside('icons'); await until('snippets choose icons', () => !!doc.querySelector('[data-callout="tip"] .lucide-rocket path') && !!doc.querySelector('[data-callout="mine"] #own'));
+  await until('mermaid is not loaded without a diagram', () => !window.mermaid);
+  await go('Diagram.md'); await until('mermaid diagram', () => doc.querySelectorAll('.mermaid svg .node').length === 2);
+  await until('a broken diagram stays readable', () => doc.innerText.includes('This diagram has an error') && doc.innerText.includes('grph TD') && !document.querySelector('body>[id^=dmv]'));
+  await go('Callouts.md'); outside('icons'); await until('snippets choose icons', () => !!doc.querySelector('[data-callout="tip"] .lucide-rocket path') && !!doc.querySelector('[data-callout="mine"] #own'));
   await go('Two.md');
   outside('snippet'); await until('snippet applies live', () => getComputedStyle(doc.querySelector('p')).textTransform === 'uppercase');
   outside('remove Two'); await until('deleted note', () => !cur && doc.innerText.includes('moved or deleted'));

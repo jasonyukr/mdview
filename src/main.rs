@@ -322,6 +322,9 @@ impl App {
             }
             return ok_json(json!(std::mem::take(&mut o.list)));
         }
+        if path == "/mermaid.js" {
+            return reply("text/javascript; charset=utf-8", include_str!("../assets/mermaid.min.js"));
+        }
         if path == "/api/icon" {
             return mdview::icon(arg("n")).map_or_else(gone, |s| reply("text/plain; charset=utf-8", s));
         }

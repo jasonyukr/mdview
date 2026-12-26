@@ -31,12 +31,14 @@ On Linux the shortcuts use Ctrl instead of Cmd. If the window stays blank (seen 
     MDVIEW_BENCH=<vault> cargo test --release --features ui-test --test ui -- --ignored --nocapture   # open, scroll
 
 ## Obsidian support
-Wikilinks, embeds, callouts, highlights, comments, tags, block ids, footnotes, math, properties, tasks, backlinks.
+Wikilinks, embeds, callouts, highlights, comments, tags, block ids, footnotes, math, properties, tasks (also custom states), inline footnotes, Mermaid diagrams, backlinks.
 From `.obsidian`: community theme and enabled CSS snippets (live reload), base theme, fonts, text size, accent colour, line width, inline title, strict line breaks, `cssclasses`.
 The page uses Obsidian's reading-view structure (`.el-*` wrappers, `.markdown-preview-sizer`, `data-href`, `data-heading`) and its CSS variables, so most reading-view snippets work unchanged. Editor-only selectors (`.cm-*`, `.HyperMD-*`) have no effect.
 A `<style>` block inside a note applies to that note only. Scripts never run.
 
-Not supported: plugins (Dataview etc.), Mermaid, Canvas, editing.
+Not supported: plugins (Dataview etc.), Canvas, editing.
 
 ## Layout
 `src/vault.rs` index, links, search · `src/render.rs` Markdown to HTML · `src/platform.rs` per-OS paths and file opening · `src/main.rs` window and local API · `ui/` interface
+
+Includes [Lucide](https://lucide.dev) icons (ISC) and [Mermaid](https://mermaid.js.org) (MIT); their licences are in `assets/`.

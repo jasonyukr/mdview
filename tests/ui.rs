@@ -46,6 +46,7 @@ fn sample() -> Tmp {
     t.write("v/Two.md", "# Two\n[[One]] [[sub/Deep#Far]] [[Late]] <https://example.com/x> [[doc.docx]]\n\n![[Three]]\n");
     t.write("v/Three.md", "# Three\nthird #fruit/red\n");
     t.write("v/Callouts.md", "---\ntags: fruit\n---\n> [!tip] Tip\n> body\n\n> [!warning]- Folded\n> hidden\n\n> [!mine] Own\n> body\n");
+    t.write("v/Diagram.md", "```mermaid\ngraph TD\n  A[Start] --> B{Choice}\n```\n\n```mermaid\ngrph TD\n```\n");
     t.write("v/pic.svg", PIC);
     t.write("v/doc.docx", "x");
     t.write("v/sub/Deep.md", &format!("# Deep\n{}\n## Far\na needle here\n{}", "text\n\n".repeat(40), "text\n\n".repeat(40)));

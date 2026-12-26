@@ -51,7 +51,7 @@ function look() {
   document.body.classList.toggle('noside', !sideOn());
   document.body.classList.toggle('noaside', !ui.aside);
 }
-dark.addEventListener('change', look);
+dark.addEventListener('change', () => { look(); recolour(); });
 
 // ---------- vault & tree
 let top_;
@@ -203,7 +203,28 @@ async function jump(anchor, y, n) {
 const seen = new IntersectionObserver(es => {
   for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); paint(e.target); }
 }, {root: sc, rootMargin: '600px'});
+// Mermaid is large, so it is only loaded for a note that has a diagram.
+const nonce = document.currentScript.nonce;
+let mermaid_, diagrams = 0;
+const loadMermaid = () => mermaid_ ||= new Promise((ok, no) => {
+  const s = el('script'); s.nonce = nonce; s.src = '/mermaid.js'; s.onload = () => ok(window.mermaid); s.onerror = no; document.head.append(s);
+});
+async function diagram(pre) {
+  const code = pre.firstChild.textContent, id = 'mv-diagram-' + ++diagrams;
+  try {
+    const m = await loadMermaid();
+    m.initialize({startOnLoad: false, securityLevel: 'strict', theme: base() === 'dark' ? 'dark' : 'default', fontFamily: getComputedStyle(doc).fontFamily});
+    const {svg} = await m.render(id, code), box = el('div', 'mermaid');
+    if (pre.isConnected) { box.innerHTML = svg; pre.replaceWith(box); }
+  } catch (e) {
+    document.getElementById('d' + id)?.remove();
+    if (pre.isConnected) pre.before(el('div', 'mv-lost', 'This diagram has an error: ' + String(e?.message || e).split('\n')[0]));
+  }
+}
+/** Diagrams have their colours built in, so a switch between light and dark draws them again. */
+const recolour = () => { if (cur && doc.querySelector('.mermaid')) show(cur.path, {keep: true}); };
 async function paint(pre) {
+  if (pre.dataset.l?.toLowerCase() === 'mermaid') return diagram(pre);
   const html = await (await fetch(`/api/code?doc=${pre._doc}&i=${pre.dataset.c}`)).text();
   if (html && pre.isConnected) { pre.firstChild.innerHTML = html; if (!$('findbar').hidden) find(false); }
 }
@@ -582,7 +603,7 @@ function cmd(c) {
     case 'forward': step(1); break;
     case 'side': if (tab?.space.loose) tab.side = !tab.side; else { ui.side = !ui.side; save(); } look(); break;
     case 'aside': ui.aside = !ui.aside; look(); save(); spy(); break;
-    case 'theme': ui.theme = root.classList.contains('dark') ? 'light' : 'dark'; if (ui.theme === obBase()) ui.theme = null; look(); save(); break;
+    case 'theme': ui.theme = root.classList.contains('dark') ? 'light' : 'dark'; if (ui.theme === obBase()) ui.theme = null; look(); recolour(); save(); break;
     case 'bigger': case 'smaller': ui.fs = Math.min(26, Math.max(11, size() + (c === 'bigger' ? 1 : -1))); look(); save(); break;
     case 'actual': ui.fs = null; look(); save(); break;
     case 'obsidian': case 'reveal': if (cur) ipc(c, cur.path); break;
