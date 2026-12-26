@@ -45,6 +45,7 @@ fn sample() -> Tmp {
     t.write("v/One.md", &format!("# One\n[[Two]] and [[Three]]\n\n![[pic.svg]]\n\n{lines}"));
     t.write("v/Two.md", "# Two\n[[One]] [[sub/Deep#Far]] [[Late]] <https://example.com/x> [[doc.docx]]\n\n![[Three]]\n");
     t.write("v/Three.md", "# Three\nthird\n");
+    t.write("v/Callouts.md", "> [!tip] Tip\n> body\n\n> [!warning]- Folded\n> hidden\n\n> [!mine] Own\n> body\n");
     t.write("v/pic.svg", PIC);
     t.write("v/doc.docx", "x");
     t.write("v/sub/Deep.md", &format!("# Deep\n{}\n## Far\na needle here\n{}", "text\n\n".repeat(40), "text\n\n".repeat(40)));
@@ -107,6 +108,11 @@ fn reading() {
         "edit Three" => t.write("v/Three.md", "# Three\nCHANGED\n"),
         "add Late" => t.write("v/Late.md", "late\n"),
         "remove Two" => std::fs::remove_file(t.path("v/Two.md")).unwrap(),
+        "icons" => {
+            let css = r#".callout[data-callout="tip"]{--callout-icon:lucide-rocket} .callout[data-callout="mine"]{--callout-icon:'<svg viewBox="0 0 9 9"><circle id="own" r="4"/></svg>'}"#;
+            t.write("v/.obsidian/snippets/icons.css", css);
+            t.write("v/.obsidian/appearance.json", r#"{"enabledCssSnippets":["icons"]}"#);
+        }
         "snippet" => {
             t.write("v/.obsidian/snippets/caps.css", ".markdown-rendered p { text-transform: uppercase }");
             t.write("v/.obsidian/appearance.json", r#"{"enabledCssSnippets":["caps"]}"#);

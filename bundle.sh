@@ -4,7 +4,8 @@ set -e
 cd "$(dirname "$0")"
 cargo build --release
 A=mdview.app/Contents
-mkdir -p $A/MacOS
+mkdir -p $A/MacOS $A/Resources
+cp assets/icon.icns assets/document.icns $A/Resources/
 cp target/release/mdview $A/MacOS/mdview
 cat > $A/Info.plist <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -13,12 +14,14 @@ cat > $A/Info.plist <<'P'
 <key>CFBundleName</key><string>mdview</string>
 <key>CFBundleIdentifier</key><string>local.mdview</string>
 <key>CFBundleExecutable</key><string>mdview</string>
+<key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.4</string>
 <key>CFBundleDocumentTypes</key><array><dict>
 <key>CFBundleTypeName</key><string>Markdown</string>
+<key>CFBundleTypeIconFile</key><string>document</string>
 <key>CFBundleTypeRole</key><string>Viewer</string>
 <key>LSHandlerRank</key><string>Alternate</string>
 <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>

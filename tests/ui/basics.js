@@ -1,5 +1,6 @@
 test(async () => {
-  await until('starts on the first note', () => shows('One.md', 'Line 1 of One'));
+  await until('starts on the first note', () => shows('Callouts.md')); await go('One.md');
+  await until('opens a note', () => shows('One.md', 'Line 1 of One'));
   await until('sidebar lists the notes', () => tree.querySelector('.on')?.dataset.n === 'One.md' && tree.querySelectorAll('[data-dir]').length === 1 && !!tree.querySelector('[data-n="pic.svg"]') && !tree.querySelector('[data-n="doc.docx"]'));
   click(tree.querySelector('[data-dir="sub"]'));
   await until('folder opens', () => tree.querySelector('[data-n="sub/Deep.md"]'));
@@ -20,6 +21,11 @@ test(async () => {
   await until('live reload', () => shows('Two.md', 'EDITED'));
   outside('edit Three'); await until('embedded note reloads', () => shows('Two.md', 'CHANGED'));
   outside('add Late'); await until('missing link resolves', () => !!link('Late.md') && !!tree.querySelector('[data-n="Late.md"]'));
+  await go('Callouts.md');
+  await until('callout icons', () => doc.querySelectorAll('.callout-icon svg').length === 3 && !!doc.querySelector('[data-callout="tip"] .lucide-flame path') && !!doc.querySelector('.is-collapsed .callout-fold svg'));
+  doc.querySelector('details').open = true; await until('unfolds', () => !doc.querySelector('.is-collapsed'));
+  outside('icons'); await until('snippets choose icons', () => !!doc.querySelector('[data-callout="tip"] .lucide-rocket path') && !!doc.querySelector('[data-callout="mine"] #own'));
+  await go('Two.md');
   outside('snippet'); await until('snippet applies live', () => getComputedStyle(doc.querySelector('p')).textTransform === 'uppercase');
   outside('remove Two'); await until('deleted note', () => !cur && doc.innerText.includes('moved or deleted'));
   await go('pic.svg'); await until('attachment opens in the app', () => cur.path === 'pic.svg' && doc.querySelector('img').naturalWidth === 120 && $('back-links').innerText.includes('One'));

@@ -322,6 +322,9 @@ impl App {
             }
             return ok_json(json!(std::mem::take(&mut o.list)));
         }
+        if path == "/api/icon" {
+            return mdview::icon(arg("n")).map_or_else(gone, |s| reply("text/plain; charset=utf-8", s));
+        }
         if path == "/api/restore" {
             let Some(tab) = self.tabs.get(num("i") as usize) else { return gone() };
             let Ok(path) = Path::new(tab["path"].as_str().unwrap_or("")).canonicalize() else { return gone() };

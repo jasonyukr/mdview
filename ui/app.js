@@ -30,6 +30,7 @@ function restyle(o) {
   ob = o || {}; look();
   document.querySelectorAll('style.snippet').forEach(e => e.remove());
   for (const css of ob.css || []) document.head.append(el('style', 'snippet', css));
+  drawIcons(true);
 }
 function toHsl(hex) {
   const m = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex || ''); if (!m) return null;
@@ -118,7 +119,7 @@ async function show(path, {anchor, y = 0, keep} = {}) {
   if (tab.space.readable) doc.classList.add('is-readable-line-width');
   const sizer = el('div', 'markdown-preview-sizer markdown-preview-section');
   sizer.innerHTML = d.html; doc.replaceChildren(sizer);
-  prepare(doc, d);
+  prepare(doc, d); drawIcons();
   $('words').textContent = d.words.toLocaleString() + ' words';
   ui.last[tab.space.root] = d.path;
   frame(keep);
@@ -161,12 +162,30 @@ async function settle(y, n) {
   if (sc.scrollTop === from && from < y) sc.scrollTop = y;
   requestAnimationFrame(() => { if (n === seq) sc.style.overflowAnchor = ''; });
 }
+// ---------- callout icons
+const icons = new Map();
+const icon = n => { if (!icons.has(n)) icons.set(n, fetch('/api/icon?n=' + E(n)).then(r => r.ok ? r.text() : '')); return icons.get(n); };
+/** Draws the icon each callout's `--callout-icon` names: a Lucide name, or an SVG as in Obsidian. */
+async function drawIcons(again) {
+  const all = [...doc.querySelectorAll(again ? '.callout' : '.callout:not([data-iconed])')];
+  const want = all.map(c => { c.dataset.iconed = ''; return getComputedStyle(c).getPropertyValue('--callout-icon').trim().replace(/^(["'])([^]*)\1$/, '$2'); });
+  const svg = (n, s) => `<svg class="svg-icon ${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${s}</svg>`;
+  await Promise.all(all.map(async (c, i) => {
+    const w = want[i], [box, fold] = [':scope>.callout-title>.callout-icon', ':scope>.callout-title>.callout-fold'].map(s => c.querySelector(s));
+    if (box) {
+      const s = /^<svg/i.test(w) ? w.replace(/\\(["'])/g, '$1') : /^[\w-]+$/.test(w) ? await icon(w).then(s => s && svg(w, s)) : '';
+      box.innerHTML = s; box.querySelector('svg')?.classList.add('svg-icon');
+    }
+    if (fold && !fold.firstChild) fold.innerHTML = svg('lucide-chevron-down', await icon('chevron-down'));
+  }));
+}
+doc.addEventListener('toggle', e => { if (e.target.matches('details.callout')) e.target.classList.toggle('is-collapsed', !e.target.open); }, true);
 async function rest(d, n) {
   for (let i = 1; i < d.chunks; i++) {
     const html = await (await fetch(`/api/chunk?doc=${d.doc}&i=${i}`)).text();
     if (n !== seq) return;
     const t = document.createElement('template'); t.innerHTML = html;
-    prepare(t.content, d); doc.firstChild.append(t.content);
+    prepare(t.content, d); doc.firstChild.append(t.content); drawIcons();
     await new Promise(r => setTimeout(r));
   }
   spy();
@@ -193,6 +212,7 @@ function prepare(scope, d) {
     p.append(el('button', 'mv-copy copy-code-button', 'Copy'));
   }
   for (const l of scope.querySelectorAll('.task-list-item')) l.parentElement.classList.add('contains-task-list');
+  for (const c of scope.querySelectorAll('details.callout:not([open])')) c.classList.add('is-collapsed');
   const props = scope.querySelector('details.mv-props');
   if (props) { props.open = ui.props; props.addEventListener('toggle', () => { ui.props = props.open; save(); }); }
 }

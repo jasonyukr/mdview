@@ -883,9 +883,9 @@ impl Renderer<'_> {
         self.out.push_str("\" data-callout-metadata=\"");
         esc(meta.trim(), &mut self.out);
         self.out.push_str(match (details, &c[2]) {
-            (true, "+") => "\" open><summary class=callout-title><div class=callout-title-inner>",
-            (true, _) => "\"><summary class=callout-title><div class=callout-title-inner>",
-            _ => "\"><div class=callout-title><div class=callout-title-inner>",
+            (true, "+") => "\" open><summary class=callout-title><div class=callout-icon></div><div class=callout-title-inner>",
+            (true, _) => "\"><summary class=callout-title><div class=callout-icon></div><div class=callout-title-inner>",
+            _ => "\"><div class=callout-title><div class=callout-icon></div><div class=callout-title-inner>",
         });
         let rest = first[c.get(0).unwrap().end()..].to_owned();
         if rest.is_empty() {
@@ -897,7 +897,7 @@ impl Renderer<'_> {
     }
 
     fn callout_body(&mut self, details: bool) {
-        self.out.push_str(if details { "</div></summary><div class=callout-content>" } else { "</div></div><div class=callout-content>" });
+        self.out.push_str(if details { "</div><div class=callout-fold></div></summary><div class=callout-content>" } else { "</div></div><div class=callout-content>" });
     }
 
     fn code_block(&mut self, lang: &str, code: String) {

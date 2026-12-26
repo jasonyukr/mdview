@@ -75,7 +75,7 @@ fn embeds() {
 fn callouts() {
     has("> [!warning] Watch **out**\n> body", "data-callout=\"warning\"");
     has("> [!warning] Watch **out**\n> body", "<div class=callout-title-inner>Watch <strong>out</strong></div></div><div class=callout-content><p>body</p></div></div>");
-    has("> [!tip]- Folded\n> body", "<summary class=callout-title><div class=callout-title-inner>Folded</div></summary>");
+    has("> [!tip]- Folded\n> body", "<summary class=callout-title><div class=callout-icon></div><div class=callout-title-inner>Folded</div><div class=callout-fold></div></summary>");
     has("> [!note]\n> - a\n> - b", "Note</div></div><div class=callout-content><ul>");
     has("> [!note]\n>\n> para", "Note</div></div><div class=callout-content><p>para</p></div></div>");
     has("> [!note] a\n> > [!bug] b\n> > c", "data-callout=\"bug\"");
@@ -237,4 +237,11 @@ fn attachments() {
     assert_eq!(v.attachments().map(|a| a.1).collect::<Vec<_>>(), ["pdf", "image"]);
     let hits = v.search("x pdf", &AtomicU64::new(0), 0);
     assert_eq!(hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), ["d/x y.pdf"]);
+}
+
+#[test]
+fn icons() {
+    assert!(mdview::icon("lucide-flame").unwrap().starts_with("<path d="));
+    assert_eq!(mdview::icon("alert-triangle"), mdview::icon("triangle-alert"));
+    assert_eq!(mdview::icon("no-such-icon"), None);
 }

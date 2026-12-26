@@ -31,3 +31,11 @@ pub fn esc(s: &str, out: &mut String) {
     }
     out.push_str(&s[last..]);
 }
+
+/// Inside of a Lucide icon's `<svg>`, by its Obsidian name (`lucide-flame` or `flame`).
+pub fn icon(name: &str) -> Option<&'static str> {
+    static ALL: std::sync::LazyLock<std::collections::HashMap<&str, &str>> =
+        std::sync::LazyLock::new(|| include_str!("../assets/lucide.txt").lines().filter_map(|l| l.split_once('\t')).collect());
+    let body = ALL.get(name.strip_prefix("lucide-").unwrap_or(name))?;
+    body.strip_prefix('=').map_or(Some(*body), |alias| ALL.get(alias).copied())
+}

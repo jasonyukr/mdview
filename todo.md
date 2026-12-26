@@ -12,14 +12,14 @@ In priority order. macOS comes first, and CSS support must not regress.
 - [x] **Remember the window** size and position; fall back safely when that display is gone
 - [x] **Restore open tabs** on launch
 - [x] **PDFs and other attachments in the sidebar**: PDFs, images, audio and video open inside the app, as in Obsidian; other files open in their own app
-- [ ] **Callout icons**, including `--callout-icon` and the fold arrow
-- [ ] **App icon**, and a document icon for `.md` files
+- [x] **Callout icons**, including `--callout-icon` and the fold arrow
+- [x] **App icon**, and a document icon for `.md` files
 
 ## 2. Confidence
 
 - [ ] **Back up the code**: add a Git remote and push
 - [ ] **Check what has never been tried on screen**
-  - [ ] Light theme
+  - [x] Light theme
   - [ ] Drag and drop of files and folders
   - [x] Video and audio embeds
   - [x] Opening PDFs and other attachments from links
