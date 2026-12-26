@@ -9,7 +9,7 @@ In priority order. macOS comes first, and CSS support must not regress.
   - ⌘-click a link opens a new tab; a plain click stays in the current one
   - ⌘T, ⌘W, ⇧⌘[ and ⇧⌘], ⌘1–9; ⌘W closes the window on the last tab
   - Each tab keeps its own history and scroll position, and may belong to a different vault or loose file
-- [ ] **Remember the window** size and position; fall back safely when that display is gone
+- [x] **Remember the window** size and position; fall back safely when that display is gone
 - [ ] **Restore open tabs** on launch
 - [ ] **PDFs and other attachments in the sidebar** (189 PDFs across both vaults); decide between showing them inside the app and opening Preview
 - [ ] **Callout icons**, including `--callout-icon` and the fold arrow

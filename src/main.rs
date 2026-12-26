@@ -10,11 +10,11 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
-use std::time::Duration;
-use tao::dpi::LogicalSize;
+use std::time::{Duration, Instant};
+use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::window::WindowBuilder;
+use tao::window::{Window, WindowBuilder};
 use wry::http::{Request, Response, header};
 use wry::{DragDropEvent, WebViewBuilder};
 
@@ -263,6 +263,32 @@ impl App {
         }
     }
 
+    fn save_window(&self, w: &Window) {
+        if w.fullscreen().is_some() || w.is_minimized() {
+            return;
+        }
+        // A zoomed macOS window is just a big one; elsewhere the size to go back to must be kept.
+        if !cfg!(target_os = "macos") && w.is_maximized() {
+            return self.save(|c| {
+                if !c["window"].is_object() {
+                    c["window"] = json!({});
+                }
+                c["window"]["max"] = json!(true);
+            });
+        }
+        let scale = w.scale_factor();
+        // On macOS the web view replaces the view `inner_size` measures, which then never changes;
+        // the content fills the whole window there, so the outer size is the same thing.
+        let size = if cfg!(target_os = "macos") { w.outer_size() } else { w.inner_size() }.to_logical::<f64>(scale);
+        let mut v = json!({"w": size.width, "h": size.height});
+        if let Ok(p) = w.outer_position() {
+            let p = p.to_logical::<f64>(scale);
+            v["x"] = json!(p.x);
+            v["y"] = json!(p.y);
+        }
+        self.save(|c| c["window"] = v);
+    }
+
     fn handle(&self, req: &Request<Vec<u8>>) -> Res {
         let path = req.uri().path();
         let q: HashMap<&str, String> = req
@@ -452,6 +478,53 @@ fn serve_file(v: &Vault, rel: &str, req: &Request<Vec<u8>>) -> Res {
     r
 }
 
+const MIN_SIZE: (f64, f64) = (560.0, 360.0);
+
+/// Position and size on screen, in logical points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Area {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+/// Fits a saved window to the screens there are now. Returns its size, and its position
+/// unless the title bar would be out of reach.
+fn fit(saved: Area, screens: &[Area]) -> ((f64, f64), Option<(f64, f64)>) {
+    let reachable = |s: &&Area| {
+        let across = (saved.x + saved.w).min(s.x + s.w) - saved.x.max(s.x);
+        across >= 120.0 && saved.y >= s.y && saved.y <= s.y + s.h - 60.0
+    };
+    let on = screens.iter().find(reachable);
+    let (w, h) = on.or(screens.first()).map_or((f64::MAX, f64::MAX), |s| (s.w, s.h));
+    let size = (saved.w.min(w).max(MIN_SIZE.0), saved.h.min(h).max(MIN_SIZE.1));
+    (size, on.map(|_| (saved.x, saved.y)))
+}
+
+fn place_window(window: &Window, saved: &Value) {
+    let get = |k: &str| saved[k].as_f64();
+    if let (Some(w), Some(h)) = (get("w"), get("h")) {
+        let screens: Vec<Area> = window
+            .available_monitors()
+            .map(|m| {
+                let (p, s) = (m.position().to_logical::<f64>(m.scale_factor()), m.size().to_logical::<f64>(m.scale_factor()));
+                Area { x: p.x, y: p.y, w: s.width, h: s.height }
+            })
+            .collect();
+        // Without a saved position (Wayland has none) the system chooses one.
+        let (x, y) = (get("x").unwrap_or(f64::MIN), get("y").unwrap_or(f64::MIN));
+        let (size, at) = fit(Area { x, y, w, h }, &screens);
+        window.set_inner_size(LogicalSize::new(size.0, size.1));
+        if let Some((x, y)) = at {
+            window.set_outer_position(LogicalPosition::new(x, y));
+        }
+    }
+    if saved["max"] == true {
+        window.set_maximized(true);
+    }
+}
+
 /// Vaults known to Obsidian, most recently used first.
 fn obsidian_vaults() -> Vec<String> {
     let mut v: Vec<(u64, String)> = platform::obsidian_configs()
@@ -588,7 +661,7 @@ fn main() {
     let builder = WindowBuilder::new()
         .with_title("mdview")
         .with_inner_size(LogicalSize::new(1240.0, 820.0))
-        .with_min_inner_size(LogicalSize::new(560.0, 360.0))
+        .with_min_inner_size(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1))
         .with_visible(false);
     #[cfg(target_os = "macos")]
     let builder = {
@@ -597,9 +670,10 @@ fn main() {
             .with_titlebar_transparent(true)
             .with_title_hidden(true)
             .with_fullsize_content_view(true)
-            .with_traffic_light_inset(tao::dpi::LogicalPosition::new(16.0, 20.0))
+            .with_traffic_light_inset(LogicalPosition::new(16.0, 20.0))
     };
     let window = builder.build(&event_loop).expect("create window");
+    place_window(&window, &config["window"]);
 
     let (a, b, p) = (app.clone(), app.clone(), proxy.clone());
     let builder = WebViewBuilder::new()
@@ -643,11 +717,22 @@ fn main() {
     });
 
     let mut shown = false;
+    // Set while a move or resize still has to be saved.
+    let mut save_at: Option<Instant> = None;
     event_loop.run(move |event, _, flow| {
         #[cfg(target_os = "macos")]
         let _ = &menu;
-        *flow = ControlFlow::Wait;
+        if save_at.is_some_and(|t| t <= Instant::now()) || (save_at.is_some() && matches!(event, Event::LoopDestroyed)) {
+            save_at = None;
+            app.save_window(&window);
+        }
+        *flow = save_at.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         match event {
+            Event::WindowEvent { event: WindowEvent::Moved(_) | WindowEvent::Resized(_), .. } if shown => {
+                let t = Instant::now() + Duration::from_millis(500);
+                save_at = Some(t);
+                *flow = ControlFlow::WaitUntil(t);
+            }
             Event::NewEvents(StartCause::Init) => {}
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             #[cfg(target_os = "macos")]
@@ -692,4 +777,28 @@ fn main() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn area(x: f64, y: f64, w: f64, h: f64) -> Area {
+        Area { x, y, w, h }
+    }
+
+    #[test]
+    fn saved_window_fits_the_screens() {
+        let main = area(0.0, 0.0, 1500.0, 900.0);
+        let left = area(-2000.0, -100.0, 2000.0, 1200.0);
+        let w = area(-1500.0, 50.0, 1600.0, 1000.0);
+        assert_eq!(fit(w, &[main, left]), ((1600.0, 1000.0), Some((-1500.0, 50.0))));
+        // That screen is gone: not enough of the title bar is left on the other.
+        assert_eq!(fit(w, &[main]), ((1500.0, 900.0), None));
+        // Partly off the side is fine; a title bar below the bottom or above the top is not.
+        assert_eq!(fit(area(1300.0, 10.0, 800.0, 600.0), &[main]).1, Some((1300.0, 10.0)));
+        assert_eq!(fit(area(100.0, 880.0, 800.0, 600.0), &[main]).1, None);
+        assert_eq!(fit(area(100.0, -50.0, 800.0, 600.0), &[main]).1, None);
+        assert_eq!(fit(area(0.0, 0.0, 10.0, 10.0), &[]), ((MIN_SIZE.0, MIN_SIZE.1), None));
+    }
 }
