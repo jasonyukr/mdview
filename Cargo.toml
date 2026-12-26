@@ -1,0 +1,33 @@
+[package]
+name = "mdview"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+getrandom = "0.4.4"
+ignore = "0.4.35"
+imagesize = "0.15.0"
+mime_guess = "2.0.5"
+notify = "9"
+percent-encoding = "2.3.2"
+pulldown-cmark = { version = "0.13", default-features = false }
+pulldown-latex = "0.8.0"
+rayon = "1.12.0"
+regex = "1.13.2"
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+syntect = { version = "5.3.0", default-features = false, features = ["html", "parsing", "regex-onig"] }
+tao = "0.38.0"
+two-face = "0.5.3"
+unicode-normalization = "0.1.26"
+wry = "0.58.2"
+yaml-rust2 = "0.13.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = "0.22.3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

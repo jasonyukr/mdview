@@ -1,0 +1,169 @@
+use mdview::render::{highlight, render};
+use mdview::vault::{LinkCache, Vault};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+fn vault(files: &[(&str, &str)]) -> (Tmp, Vault) {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let d = std::env::temp_dir().join(format!("mdview-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    for (p, s) in files {
+        let p = d.join(p);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, s).unwrap();
+    }
+    std::fs::create_dir_all(d.join(".obsidian")).unwrap();
+    std::fs::write(d.join(".obsidian/app.json"), r#"{"showInlineTitle":false}"#).unwrap();
+    let v = Vault::open(&d);
+    (Tmp(d), v)
+}
+fn html(src: &str) -> String {
+    let (_t, v) = vault(&[("a.md", src), ("dir/b.md", "# One\nfirst\n## Sub\nsub text\n# Two\nsecond ^blk\n"), ("img/p q.png", ""), ("한글 노트.md", "x")]);
+    render(&v, "a.md", src).chunks.concat()
+}
+#[track_caller]
+fn has(src: &str, want: &str) {
+    let h = html(src);
+    assert!(h.contains(want), "\nwant: {want}\ngot:  {h}");
+}
+#[track_caller]
+fn lacks(src: &str, bad: &str) {
+    let h = html(src);
+    assert!(!h.contains(bad), "\nunwanted: {bad}\ngot: {h}");
+}
+
+#[test]
+fn wikilinks() {
+    has("[[b]]", r#"<a class=internal-link data-n="dir/b.md">b</a>"#);
+    has("[[b|alias]]", r#"data-n="dir/b.md">alias</a>"#);
+    has("[[b#Sub]]", r#"data-a="h:sub">b &gt; Sub</a>"#);
+    has("[[b#^blk|x]]", r#"data-a="^blk">x</a>"#);
+    has("[[nope]]", "is-unresolved");
+    has("[[한글 노트]]", r#"data-n="한글 노트.md""#);
+    has("|a|\n|-|\n|[[b\\|al]]|\n", r#"data-n="dir/b.md">al</a>"#);
+}
+#[test]
+fn markdown_links_and_images() {
+    has("[x](dir/b.md#Sub)", r#"data-n="dir/b.md" data-a="h:sub">x</a>"#);
+    has("[x](%ED%95%9C%EA%B8%80%20%EB%85%B8%ED%8A%B8.md)", r#"data-n="한글 노트.md""#);
+    has("![](img/p%20q.png)", r#"src="/file/img/p%20q.png""#);
+    has("![[p q.png|300]]", "width:300px");
+    has("![cap|300x200](img/p%20q.png)", "width:300px;height:200px");
+    has("[x](https://e.com)", r#"data-ext="https://e.com""#);
+    has("see https://e.com/a_b_c.", r#"data-ext="https://e.com/a_b_c""#);
+}
+#[test]
+fn decomposed_file_names_match() {
+    // NFD on disk, NFC in the link
+    let (_t, v) = vault(&[("\u{1112}\u{1161}\u{11ab}.md", "x"), ("a.md", "")]);
+    assert!(v.resolve("한", "a.md").is_some());
+}
+#[test]
+fn embeds() {
+    has("![[b#One]]", "sub text");
+    lacks("![[b#One]]", "second");
+    has("![[b#^blk]]", "second");
+    lacks("![[b#^blk]]", "first");
+    has("![[a]]", "Embed loop");
+}
+#[test]
+fn callouts() {
+    has("> [!warning] Watch **out**\n> body", "data-callout=\"warning\"");
+    has("> [!warning] Watch **out**\n> body", "<div class=callout-title-inner>Watch <strong>out</strong></div></div><div class=callout-content><p>body</p></div></div>");
+    has("> [!tip]- Folded\n> body", "<summary class=callout-title><div class=callout-title-inner>Folded</div></summary>");
+    has("> [!note]\n> - a\n> - b", "Note</div></div><div class=callout-content><ul>");
+    has("> [!note]\n>\n> para", "Note</div></div><div class=callout-content><p>para</p></div></div>");
+    has("> [!note] a\n> > [!bug] b\n> > c", "data-callout=\"bug\"");
+    has("> [!code|wide] a", "data-callout=\"code\" data-callout-metadata=\"wide\"");
+    has("> plain", "<blockquote><p>plain</p>");
+}
+#[test]
+fn css() {
+    has("<style>\nh1 { color: red }\n\n.x { top: 0 }\n</style>\n\n# T", "<style>@scope (#doc) {\nh1 { color: red }\n\n.x { top: 0 }\n}</style>");
+    has("<style>body { color: red }</style>", ":scope { color: red }");
+    has("<span style=\"color:red\">x</span>", "<span style=\"color:red\">x</span>");
+    let (t, v) = vault(&[("a.md", ""), (".obsidian/snippets/on.css", "h1{top:1px}"), (".obsidian/snippets/off.css", "h2{}"),
+        (".obsidian/appearance.json", r#"{"theme":"obsidian","enabledCssSnippets":["gone","on","../x"]}"#)]);
+    let a = mdview::vault::appearance(&t.0);
+    assert_eq!(a["css"], serde_json::json!(["h1{top:1px}"]));
+    assert_eq!(a["theme"], "obsidian");
+    assert_eq!(render(&v, "a.md", "---\ncssclasses: [wide, x]\n---\n").classes, ["wide", "x"]);
+}
+#[test]
+fn inline_syntax() {
+    has("a ==hi **b**== c", "<mark>hi <strong>b</strong></mark>");
+    lacks("if a == b", "<mark>");
+    lacks("`==x==`", "<mark>");
+    has("a %%hidden%% b", "a  b");
+    has("`%%kept%%`", "%%kept%%");
+    has("100%% sure", "100%% sure");
+    has("```\n%%x%%\n```", "%%x%%");
+    has("text #tag/한글 x", r##"href="#tag/한글">#tag/한글</a>"##);
+    lacks("issue #123", "class=tag");
+    lacks("a#b", "class=tag");
+    has("one\ntwo", "one<br>two");
+    has("para ^id1", "<a id=\"^id1\"></a>");
+    has("- [x] done\n- [ ] todo", "<li class=\"task-list-item is-checked\" data-task=\"x\">");
+    has("x[^1]\n\n[^1]: note", "<li id=\"fn:1\"><p>note</p>");
+}
+#[test]
+fn math() {
+    has("$x^2$", "<math");
+    has("$$\n\\frac{a}{b}\n$$", "<mfrac");
+    lacks("costs $5 and $6", "<math");
+}
+#[test]
+fn frontmatter() {
+    has("---\ntags: [x, y]\nurl: https://e.com\n---\nhi", r##"href="#x""##);
+    has("---\nup: \"[[b]]\"\n---\nhi", r#"data-n="dir/b.md""#);
+    has("---\na: [\n---\nhi", "invalid YAML");
+}
+#[test]
+fn hostile_html_is_inert() {
+    lacks("<script>alert(1)</script>", "<script");
+    lacks("a <iframe src=x></iframe>", "<iframe");
+    has("```\n<script>\n```", "&lt;script&gt;");
+    let (_t, v) = vault(&[("a.md", "")]);
+    assert!(v.get("../../etc/passwd").is_none() && v.get("/etc/passwd").is_none());
+}
+#[test]
+fn toc_ids_are_unique() {
+    let (_t, v) = vault(&[("a.md", "")]);
+    let d = render(&v, "a.md", "# A\n# A\n");
+    assert_eq!(d.toc.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["h:a", "h:a-1"]);
+}
+#[test]
+fn code() {
+    assert!(highlight("rust", "fn main() {}\n").unwrap().contains("s-storage"));
+    assert!(highlight("diff", "+a\n-b\n").unwrap().contains("s-inserted"));
+    assert!(highlight("wat", "x").is_none());
+    let long = format!("```c\n{}```", "x\n".repeat(1000));
+    assert_eq!(html(&long).matches("class=ck").count(), 5);
+}
+#[test]
+fn backlinks_and_search() {
+    let (_t, v) = vault(&[("a.md", "to [[b]] and [c](d/c.md) 한국어 검색"), ("b.md", "Hello World"), ("d/c.md", "[up](../a.md)")]);
+    let b = v.backlinks(&LinkCache::default());
+    assert_eq!(b["b.md"], ["a.md"]);
+    assert_eq!(b["d/c.md"], ["a.md"]);
+    assert_eq!(b["a.md"], ["d/c.md"]);
+    let cur = AtomicU64::new(1);
+    assert_eq!(v.search("hello WORLD", &cur, 1)[0].path, "b.md");
+    assert_eq!(v.search("한국어", &cur, 1)[0].path, "a.md");
+    assert!(v.search("hello missing", &cur, 1).is_empty());
+    assert!(v.search("hello", &cur, 2).is_empty());
+}
+#[test]
+#[cfg(target_os = "linux")]
+fn names_differing_only_in_case() {
+    let (_t, v) = vault(&[("Note.md", "upper"), ("note.md", "lower"), ("a.md", "")]);
+    assert_eq!(v.get("Note.md"), Some("Note.md"));
+    assert_eq!(v.get("note.md"), Some("note.md"));
+    assert_eq!(v.resolve("Note", "a.md"), Some("Note.md"));
+    assert_eq!(v.resolve("note", "a.md"), Some("note.md"));
+}

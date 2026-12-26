@@ -1,0 +1,33 @@
+# mdview
+
+A fast, read-only viewer for Obsidian vaults on macOS, with a Linux port in progress. Rust does the indexing, parsing, search, math and highlighting; the system WebKit view draws the page.
+
+**macOS** (14.4 or later)
+
+    ./bundle.sh && open mdview.app
+
+**Linux** (written but not yet compiled or tested; needs WebKitGTK 4.1, ideally 2.44 or later)
+
+    # Debian/Ubuntu
+    sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+    # Fedora
+    sudo dnf install gcc pkgconf gtk3-devel webkit2gtk4.1-devel
+    ./install-linux.sh          # installs into ~/.local
+
+It opens the last vault, or Obsidian's most recent one; `mdview <folder or note>` opens another.
+On Linux the shortcuts use Ctrl instead of Cmd. If the window stays blank (seen with some NVIDIA drivers), start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+
+**Development**
+
+    cargo test                  # renderer, index and snippet tests
+    cargo run --release --example bench -- <vault>
+
+## Obsidian support
+Wikilinks, embeds, callouts, highlights, comments, tags, block ids, footnotes, math, properties, tasks, backlinks.
+From `.obsidian`: enabled CSS snippets (live reload), base theme, fonts, text size, accent colour, line width, inline title, strict line breaks, `cssclasses`.
+A `<style>` block inside a note applies to that note only. Scripts never run.
+
+Not supported: community themes, plugins (Dataview etc.), Mermaid, Canvas, editing.
+
+## Layout
+`src/vault.rs` index, links, search · `src/render.rs` Markdown to HTML · `src/platform.rs` per-OS paths and file opening · `src/main.rs` window and local API · `ui/` interface
