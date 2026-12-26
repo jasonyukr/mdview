@@ -210,3 +210,14 @@ fn loose_note_does_not_index_the_tree() {
     assert_eq!(v.reopen().files, v.files);
     assert_eq!(root_for(&d), (d.clone(), false));
 }
+#[test]
+fn a_note_can_embed_its_own_sections() {
+    let h = html("# Top\n![[#Notes]]\n\n# Notes\nshared text\n");
+    assert_eq!(h.matches("shared text").count(), 2, "{h}");
+    assert!(!h.contains("Embed loop"));
+    assert_eq!(html("![[#^id]]\n\npara ^id\n").matches("para").count(), 2);
+    // A section holding itself still ends.
+    has("# A\n![[#A]]\n", "Embed loop");
+    let (_t, v) = vault(&[("x.md", "![[y]]"), ("y.md", "![[x]]")]);
+    assert!(render(&v, "x.md", "![[y]]").chunks.concat().contains("Embed loop"));
+}

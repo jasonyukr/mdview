@@ -98,7 +98,7 @@ pub fn render(vault: &Vault, rel: &str, src: &str) -> Doc {
         vault,
         doc: Doc { words: body.split_whitespace().count(), ..Doc::default() },
         out: String::with_capacity(body.len().min(CHUNK) * 3 / 2),
-        stack: vec![rel.to_owned()],
+        stack: vec![(rel.to_owned(), String::new())],
         ids: HashMap::new(),
     };
     r.out.push_str("<div class=\"mod-header mod-ui\">");
@@ -240,8 +240,8 @@ struct Renderer<'v> {
     vault: &'v Vault,
     doc: Doc,
     out: String,
-    /// Notes being rendered, outermost first; guards against embed cycles.
-    stack: Vec<String>,
+    /// Notes (and which part of them) being rendered, outermost first; guards against embed cycles.
+    stack: Vec<(String, String)>,
     ids: HashMap<String, usize>,
 }
 
@@ -822,23 +822,26 @@ impl Renderer<'_> {
     }
 
     fn embed_note(&mut self, target: &str, anchor: Option<&str>) {
-        if self.stack.len() > MAX_EMBED_DEPTH || self.stack.iter().any(|s| s == target) {
-            self.out.push_str("<span class=mv-lost>Embed loop: ");
+        // A note may show one of its own sections; only the same part inside itself is a loop.
+        let part = (target.to_owned(), anchor.map(anchor_id).unwrap_or_default());
+        let too_deep = self.stack.len() > MAX_EMBED_DEPTH;
+        if too_deep || self.stack.contains(&part) {
+            self.out.push_str(if too_deep { "<span class=mv-lost>Embedded too deeply: " } else { "<span class=mv-lost>Embed loop: " });
             esc(stem(target), &mut self.out);
             self.out.push_str("</span>");
             return;
         }
         let text = read_text(&self.vault.abs(target)).unwrap_or_default();
         let body = strip_comments(split_frontmatter(&text).1);
-        let part = anchor.map_or(Some(&*body), |a| section(&body, a));
+        let text = anchor.map_or(Some(&*body), |a| section(&body, a));
         self.out.push_str("<div class=\"internal-embed markdown-embed\"><div class=markdown-embed-title>");
         self.link_open(&anchor.map_or(target.to_owned(), |a| format!("{target}#{a}")), true, false, "");
         esc(stem(target), &mut self.out);
         self.out.push_str("</a></div>");
-        match part {
+        match text {
             Some(p) => {
                 self.out.push_str("<div class=markdown-embed-content><div class=\"markdown-preview-view markdown-rendered\"><div class=\"markdown-preview-sizer markdown-preview-section\">");
-                self.stack.push(target.to_owned());
+                self.stack.push(part);
                 self.markdown(p, target);
                 self.stack.pop();
                 self.out.push_str("</div></div></div>");
