@@ -39,17 +39,17 @@ fn lacks(src: &str, bad: &str) {
 
 #[test]
 fn wikilinks() {
-    has("[[b]]", r#"<a class=internal-link data-n="dir/b.md">b</a>"#);
-    has("[[b|alias]]", r#"data-n="dir/b.md">alias</a>"#);
+    has("[[b]]", r#"<a class=internal-link data-n="dir/b.md" href="b" data-href="b">b</a>"#);
+    has("[[b|alias]]", r#"data-href="b">alias</a>"#);
     has("[[b#Sub]]", r#"data-a="h:sub">b &gt; Sub</a>"#);
     has("[[b#^blk|x]]", r#"data-a="^blk">x</a>"#);
     has("[[nope]]", "is-unresolved");
     has("[[한글 노트]]", r#"data-n="한글 노트.md""#);
-    has("|a|\n|-|\n|[[b\\|al]]|\n", r#"data-n="dir/b.md">al</a>"#);
+    has("|a|\n|-|\n|[[b\\|al]]|\n", r#"data-href="b">al</a>"#);
 }
 #[test]
 fn markdown_links_and_images() {
-    has("[x](dir/b.md#Sub)", r#"data-n="dir/b.md" data-a="h:sub">x</a>"#);
+    has("[x](dir/b.md#Sub)", r#"data-href="dir/b.md#Sub" data-a="h:sub">x</a>"#);
     has("[x](%ED%95%9C%EA%B8%80%20%EB%85%B8%ED%8A%B8.md)", r#"data-n="한글 노트.md""#);
     has("![](img/p%20q.png)", r#"src="/file/img/p%20q.png""#);
     has("![[p q.png|300]]", "width:300px");
@@ -166,4 +166,27 @@ fn names_differing_only_in_case() {
     assert_eq!(v.get("note.md"), Some("note.md"));
     assert_eq!(v.resolve("Note", "a.md"), Some("Note.md"));
     assert_eq!(v.resolve("note", "a.md"), Some("note.md"));
+}
+#[test]
+fn obsidian_page_structure() {
+    has("text", "<div class=el-p><p>text</p></div>");
+    has("# A \"b\"", "<div class=el-h1><h1 id=\"h:a-b\" data-heading=\"A &quot;b&quot;\">");
+    has("- a", "<div class=el-ul><ul>");
+    has("1. a", "<div class=el-ol><ol start=1>");
+    has("```\nx\n```", "<div class=el-pre><pre><code>x\n</code></pre></div>");
+    has("---", "<div class=el-hr><hr></div>");
+    has("|a|\n|-|\n|b|", "<div class=el-table><table>");
+    has("> q", "<div class=el-blockquote><blockquote><p>q</p></blockquote></div>");
+    has("> [!note] t\n> b", "<div class=el-div><div class=callout");
+    has("- a\n\n  > [!note] t", "<li><p>a</p><div class=callout");
+    has("![[b#Two]]", "<div class=markdown-embed-content><div class=\"markdown-preview-view markdown-rendered\">");
+    has("[x](https://github.com/a)", r#"class=external-link href="https://github.com/a""#);
+    // Raw HTML may span blocks, so it must not be wrapped.
+    has("<div class=\"z\">\n\ntext\n\n</div>", "<div class=\"z\">\n<div class=el-p><p>text</p></div></div>");
+}
+#[test]
+fn wrappers_stay_balanced() {
+    let src = "# h\n\np\n\n> q\n> > [!tip]- n\n> > x\n\n> [!a]\n\n- a\n  1. b\n\n     |t|\n     |-|\n     |u|\n\n|a|\n|-|\n|b|\n\n![[b]]\n\n---\n\nx[^1]\n\n[^1]: n\n\n    more\n";
+    let h = html(src);
+    assert_eq!(h.matches("<div").count(), h.matches("</div>").count(), "{h}");
 }

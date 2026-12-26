@@ -25,6 +25,7 @@ On Linux the shortcuts use Ctrl instead of Cmd. If the window stays blank (seen 
 ## Obsidian support
 Wikilinks, embeds, callouts, highlights, comments, tags, block ids, footnotes, math, properties, tasks, backlinks.
 From `.obsidian`: enabled CSS snippets (live reload), base theme, fonts, text size, accent colour, line width, inline title, strict line breaks, `cssclasses`.
+The page uses Obsidian's reading-view structure (`.el-*` wrappers, `.markdown-preview-sizer`, `data-href`, `data-heading`) and its CSS variables, so most reading-view snippets work unchanged. Editor-only selectors (`.cm-*`, `.HyperMD-*`) have no effect.
 A `<style>` block inside a note applies to that note only. Scripts never run.
 
 Not supported: community themes, plugins (Dataview etc.), Mermaid, Canvas, editing.

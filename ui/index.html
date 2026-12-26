@@ -8,7 +8,7 @@
   <div id="tree"></div>
   <div id="hits" hidden></div>
 </nav>
-<main>
+<div class="mv-frame app-container"><div class="mv-frame workspace"><div class="mv-frame workspace-split mod-vertical mod-root"><main class="workspace-leaf mod-active">
   <header class="drag mv-bar" id="top">
     <button data-cmd="side" title="Toggle sidebar  ⌘\"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
     <button data-cmd="back" id="back" title="Back  ⌘["><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
@@ -20,8 +20,8 @@
     <button data-cmd="aside" title="Toggle outline  ⇧⌘\"><svg viewBox="0 0 16 16"><path d="M2.5 4h11M5.5 8h8M8.5 12h5"/></svg></button>
   </header>
   <div id="findbar" hidden><input id="f" placeholder="Find in note" spellcheck="false" aria-label="Find in note"><span id="fn"></span><button data-find="-1" title="Previous  ⇧↩"><svg viewBox="0 0 16 16"><path d="m3 10 5-5 5 5"/></svg></button><button data-find="1" title="Next  ↩"><svg viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button><button data-find="0" title="Close  esc"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
-  <div id="scroll" class="markdown-reading-view" tabindex="-1"><article id="doc" class="markdown-preview-view markdown-rendered"></article></div>
-</main>
+  <div class="mv-frame workspace-leaf-content" data-type="markdown" data-mode="preview"><div class="mv-frame view-content"><div id="scroll" class="markdown-reading-view" tabindex="-1"><article id="doc" class="markdown-preview-view markdown-rendered"></article></div></div></div>
+</main></div></div></div>
 <aside id="aside"><div class="drag mv-bar"></div><div id="toc"></div><div id="back-links"></div></aside>
 <div id="palette" hidden><div class="mv-box"><input id="p" placeholder="Go to note" spellcheck="false" aria-label="Go to note"><div id="plist"></div></div></div>
 <div id="menu" hidden></div>

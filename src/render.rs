@@ -20,6 +20,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 const PATH: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.');
 const CHUNK: usize = 120_000;
+const QUOTE_DIV: &str = "<div class=el-blockquote>";
 const MAX_EMBED_DEPTH: usize = 5;
 const SYNTAX_CLASS: ClassStyle = ClassStyle::SpacedPrefixed { prefix: "s-" };
 
@@ -100,6 +101,7 @@ pub fn render(vault: &Vault, rel: &str, src: &str) -> Doc {
         stack: vec![rel.to_owned()],
         ids: HashMap::new(),
     };
+    r.out.push_str("<div class=\"mod-header mod-ui\">");
     if vault.inline_title {
         r.out.push_str("<h1 class=inline-title>");
         esc(stem(rel), &mut r.out);
@@ -108,6 +110,7 @@ pub fn render(vault: &Vault, rel: &str, src: &str) -> Doc {
     if let Some(y) = yaml {
         r.properties(y, rel);
     }
+    r.out.push_str("</div>");
     r.markdown(&strip_comments(body), rel);
     r.doc.chunks.push(std::mem::take(&mut r.out));
     r.doc
@@ -272,8 +275,16 @@ impl Renderer<'_> {
         let mut notes: HashMap<String, String> = HashMap::new(); // footnote bodies
         let mut saved: Vec<(String, String)> = vec![];
         let mut refs: Vec<String> = vec![];
+        let mut wrapped = false;
 
         while let Some(e) = events.next() {
+            // Obsidian puts every top-level block in its own `div.el-*`; many snippets rely on it.
+            if depth == 0
+                && let Some(c) = wrapper(&e)
+            {
+                let _ = write!(self.out, "<div class={c}>");
+                wrapped = true;
+            }
             match e {
                 Event::Start(tag) => {
                     let is_block = !matches!(tag, Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. });
@@ -314,7 +325,9 @@ impl Renderer<'_> {
                             let n = level as u8;
                             if self.top() {
                                 let id = self.unique_id(format!("h:{}", slug(&text)));
-                                let _ = write!(self.out, "<h{n} id=\"{id}\">");
+                                let _ = write!(self.out, "<h{n} id=\"{id}\" data-heading=\"");
+                                esc(text.trim(), &mut self.out);
+                                self.out.push_str("\">");
                                 if let Some(b) = block {
                                     let _ = write!(self.out, "<a id=\"^{b}\"></a>");
                                 }
@@ -334,6 +347,10 @@ impl Renderer<'_> {
                                 depth += 1;
                                 if is {
                                     let Some(Event::Text(t)) = events.next() else { unreachable!() };
+                                    if wrapped && self.out.ends_with(QUOTE_DIV) && depth == 2 {
+                                        self.out.truncate(self.out.len() - QUOTE_DIV.len());
+                                        self.out.push_str("<div class=el-div>");
+                                    }
                                     let (details, rest) = self.callout_open(&t);
                                     quotes.push(Quote::Title { details });
                                     self.text(&rest, &mut mark, inline, false, &mut boundary);
@@ -392,7 +409,7 @@ impl Renderer<'_> {
                         }
                         Tag::Table(a) => {
                             align = a;
-                            self.out.push_str("<div class=tw><table>");
+                            self.out.push_str(if depth == 1 { "<table>" } else { "<div class=mv-tw><table>" });
                         }
                         Tag::TableHead => {
                             (col, head) = (0, true);
@@ -475,7 +492,7 @@ impl Renderer<'_> {
                                 notes.insert(name, std::mem::replace(&mut self.out, outer));
                             }
                         }
-                        TagEnd::Table => self.out.push_str("</tbody></table></div>"),
+                        TagEnd::Table => self.out.push_str(if depth == 0 { "</tbody></table>" } else { "</tbody></table></div>" }),
                         TagEnd::TableHead => {
                             head = false;
                             self.out.push_str("</tr></thead><tbody>");
@@ -490,9 +507,6 @@ impl Renderer<'_> {
                             self.out.push_str("</a>");
                         }
                         _ => {}
-                    }
-                    if depth == 0 && self.top() && saved.is_empty() && self.out.len() > CHUNK {
-                        self.doc.chunks.push(std::mem::take(&mut self.out));
                     }
                 }
                 Event::Text(t) => {
@@ -535,15 +549,23 @@ impl Renderer<'_> {
                     boundary = false;
                 }
             }
+            if depth == 0 {
+                if std::mem::take(&mut wrapped) {
+                    self.out.push_str("</div>");
+                }
+                if self.top() && saved.is_empty() && self.out.len() > CHUNK {
+                    self.doc.chunks.push(std::mem::take(&mut self.out));
+                }
+            }
         }
         if !refs.is_empty() {
-            self.out.push_str("<section class=footnotes><ol>");
+            self.out.push_str("<div class=el-section><section class=footnotes><ol>");
             for (i, r) in refs.iter().enumerate() {
                 let n = i + 1;
                 let body = notes.remove(r).unwrap_or_default();
                 let _ = write!(self.out, "<li id=\"fn:{n}\">{body}<a class=mv-back data-a=\"fnref:{n}\">↩</a></li>");
             }
-            self.out.push_str("</ol></section>");
+            self.out.push_str("</ol></section></div>");
         }
     }
 
@@ -682,7 +704,9 @@ impl Renderer<'_> {
     }
 
     fn external(&mut self, url: &str) {
-        self.out.push_str("<a class=external-link data-ext=\"");
+        self.out.push_str("<a class=external-link href=\"");
+        esc(url, &mut self.out);
+        self.out.push_str("\" data-ext=\"");
         esc(url, &mut self.out);
         self.out.push_str("\" title=\"");
         esc(url, &mut self.out);
@@ -704,6 +728,7 @@ impl Renderer<'_> {
                 self.out.push_str(if is_note(t) { "<a class=internal-link data-n=\"" } else { "<a class=\"internal-link att\" data-f=\"" });
                 esc(t, &mut self.out);
                 self.out.push('"');
+                self.hrefs(dest, wiki);
                 if let Some(a) = anchor {
                     self.out.push_str(" data-a=\"");
                     esc(&anchor_id(&if wiki { a.to_owned() } else { decode(a) }), &mut self.out);
@@ -714,8 +739,19 @@ impl Renderer<'_> {
             None => {
                 self.out.push_str("<a class=\"internal-link is-unresolved\" title=\"Not in this vault: ");
                 esc(&path, &mut self.out);
-                self.out.push_str("\">");
+                self.out.push('"');
+                self.hrefs(dest, wiki);
+                self.out.push('>');
             }
+        }
+    }
+
+    fn hrefs(&mut self, dest: &str, wiki: bool) {
+        let d = if wiki { dest.to_owned() } else { decode(dest) };
+        for a in [" href=\"", " data-href=\""] {
+            self.out.push_str(a);
+            esc(&d, &mut self.out);
+            self.out.push('"');
         }
     }
 
@@ -801,9 +837,11 @@ impl Renderer<'_> {
         self.out.push_str("</a></div>");
         match part {
             Some(p) => {
+                self.out.push_str("<div class=markdown-embed-content><div class=\"markdown-preview-view markdown-rendered\"><div class=\"markdown-preview-sizer markdown-preview-section\">");
                 self.stack.push(target.to_owned());
                 self.markdown(p, target);
                 self.stack.pop();
+                self.out.push_str("</div></div></div>");
             }
             None => self.out.push_str("<span class=mv-lost>That section no longer exists</span>"),
         }
@@ -869,7 +907,7 @@ impl Renderer<'_> {
                         break;
                     }
                 }
-                let _ = write!(self.out, "<span class=ck style=\"contain-intrinsic-size:auto {}em\">", n.max(1) as f32 * 1.55);
+                let _ = write!(self.out, "<span class=ck style=\"contain-intrinsic-height:auto {}em\">", n.max(1) as f32 * 1.55);
                 esc(&rest[..end], &mut self.out);
                 self.out.push_str("</span>");
                 rest = &rest[end..];
@@ -977,6 +1015,25 @@ fn scalar(y: &Yaml) -> String {
         Yaml::Hash(h) => h.iter().map(|(k, v)| format!("{}: {}", scalar(k), scalar(v))).collect::<Vec<_>>().join(", "),
         _ => String::new(),
     }
+}
+
+/// Obsidian's class for a top-level block. Raw HTML stays unwrapped, because a tag
+/// opened in one HTML block may be closed in a later one.
+fn wrapper(e: &Event) -> Option<&'static str> {
+    Some(match e {
+        Event::Rule => "el-hr",
+        Event::Start(t) => match t {
+            Tag::Paragraph => "el-p",
+            Tag::Heading { level, .. } => ["el-h1", "el-h2", "el-h3", "el-h4", "el-h5", "el-h6"][*level as usize - 1],
+            Tag::BlockQuote(_) => "el-blockquote", // callouts become "el-div" once recognised
+            Tag::CodeBlock(_) => "el-pre",
+            Tag::List(Some(_)) => "el-ol",
+            Tag::List(None) => "el-ul",
+            Tag::Table(_) => "el-table",
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 /// Consume up to the end tag matching an already-consumed start; returns the text inside.

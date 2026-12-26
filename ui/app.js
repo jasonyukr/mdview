@@ -26,11 +26,19 @@ function restyle(o) {
   document.querySelectorAll('style.snippet').forEach(e => e.remove());
   for (const css of ob.css || []) document.head.append(el('style', 'snippet', css));
 }
+function toHsl(hex) {
+  const m = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex || ''); if (!m) return null;
+  const [r, g, b] = m.slice(1).map(x => parseInt(x, 16) / 255), hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo, l = (hi + lo) / 2;
+  const h = !d ? 0 : hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60).toFixed(1), (d ? d / (1 - Math.abs(2 * l - 1)) * 100 : 0).toFixed(1) + '%', (l * 100).toFixed(1) + '%'];
+}
 function look() {
   const isDark = base() === 'dark', quote = f => f && f.split(',').map(x => JSON.stringify(x.trim())).join(',');
   root.classList.toggle('dark', isDark);
   document.body.classList.toggle('theme-dark', isDark); document.body.classList.toggle('theme-light', !isDark);
   const set = (k, v) => v ? root.style.setProperty(k, v) : root.style.removeProperty(k);
+  const hsl = toHsl(ob.accentColor); ['h', 's', 'l'].forEach((k, i) => set('--accent-' + k, hsl && hsl[i]));
+  document.body.classList.add(root.classList.contains('mac') ? 'mod-macos' : 'mod-linux');
   set('--fs', size() + 'px'); set('--accent', ob.accentColor);
   set('--text-font', quote(ob.textFontFamily)); set('--mono-font', quote(ob.monospaceFontFamily)); set('--ui-font', quote(ob.interfaceFontFamily));
   document.body.classList.toggle('noside', !ui.side);
@@ -100,7 +108,9 @@ async function show(path, {anchor, y = 0, keep} = {}) {
   if (keep) y = sc.scrollTop;
   cur = d; toc = d.toc;
   doc.className = 'markdown-preview-view markdown-rendered ' + d.classes.join(' ');
-  doc.innerHTML = d.html;
+  if (vault.readable) doc.classList.add('is-readable-line-width');
+  const sizer = el('div', 'markdown-preview-sizer markdown-preview-section');
+  sizer.innerHTML = d.html; doc.replaceChildren(sizer);
   prepare(doc, d);
   $('crumb').replaceChildren(folder(d.path) ? nfc(folder(d.path)).replaceAll('/', ' / ') + ' / ' : '', el('b', '', nfc(d.title)));
   $('words').textContent = d.words.toLocaleString() + ' words';
@@ -117,7 +127,7 @@ async function rest(d, n) {
     const html = await (await fetch(`/api/chunk?doc=${d.doc}&i=${i}`)).text();
     if (n !== seq) return;
     const t = document.createElement('template'); t.innerHTML = html;
-    prepare(t.content, d); doc.append(t.content);
+    prepare(t.content, d); doc.firstChild.append(t.content);
     await new Promise(r => setTimeout(r));
   }
   spy();
@@ -141,8 +151,9 @@ async function paint(pre) {
 function prepare(scope, d) {
   for (const p of scope.querySelectorAll('pre')) {
     if (p.dataset.c) { p._doc = d.doc; seen.observe(p); }
-    const w = el('div', 'pw'), b = el('button', 'mv-copy copy-code-button', 'Copy'); p.replaceWith(w); w.append(p, b);
+    p.append(el('button', 'mv-copy copy-code-button', 'Copy'));
   }
+  for (const l of scope.querySelectorAll('.task-list-item')) l.parentElement.classList.add('contains-task-list');
   const props = scope.querySelector('details.mv-props');
   if (props) { props.open = ui.props; props.addEventListener('toggle', () => { ui.props = props.open; save(); }); }
 }
