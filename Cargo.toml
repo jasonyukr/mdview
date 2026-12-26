@@ -3,6 +3,14 @@ name = "mdview"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Lets tests/ui.rs run a script inside the page. Never enable it for an installed app.
+ui-test = []
+
+[[test]]
+name = "ui"
+required-features = ["ui-test"]
+
 [dependencies]
 getrandom = "0.4.4"
 ignore = "0.4.35"

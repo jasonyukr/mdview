@@ -73,4 +73,19 @@ mod os {
         spawn(c, Some(f));
     }
 }
+#[cfg(not(feature = "ui-test"))]
 pub use os::*;
+/// Under test nothing leaves the app; the requests are printed instead.
+#[cfg(feature = "ui-test")]
+#[allow(unused_imports, dead_code)]
+mod test {
+    pub use super::os::{NAME, config_dir, obsidian_configs, open as _, reveal as _};
+    pub fn open(target: &std::ffi::OsStr) {
+        eprintln!("page: OPEN {}", target.to_string_lossy());
+    }
+    pub fn reveal(p: &super::Path) {
+        eprintln!("page: REVEAL {}", p.display());
+    }
+}
+#[cfg(feature = "ui-test")]
+pub use test::*;

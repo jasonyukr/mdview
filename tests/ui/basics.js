@@ -1,0 +1,27 @@
+test(async () => {
+  await until('starts on the first note', () => shows('One.md', 'Line 1 of One'));
+  await until('sidebar lists the notes', () => tree.querySelector('.on')?.dataset.n === 'One.md' && tree.querySelectorAll('[data-dir]').length === 1);
+  click(tree.querySelector('[data-dir="sub"]'));
+  await until('folder opens', () => tree.querySelector('[data-n="sub/Deep.md"]'));
+  click(link('Two.md')); await until('link', () => shows('Two.md'));
+  await until('backlinks', () => $('back-links').innerText.includes('One'));
+  click(doc.querySelector('a[data-n="sub/Deep.md"]')); await until('link to a heading', () => shows('sub/Deep.md') && sc.scrollTop > 200);
+  cmd('back'); cmd('back'); await until('back twice', () => shows('One.md')); cmd('forward'); await until('forward', () => shows('Two.md'));
+  q.value = 'needle'; search();
+  await until('search', () => hits.querySelectorAll('.mv-hit').length === 1 && !!hits.querySelector('mark'));
+  press(q, 'Enter'); await until('search opens the note at the match', () => shows('sub/Deep.md') && ranges.length === 1);
+  press(q, 'Escape'); await until('escape leaves search', () => hits.hidden && !tree.hidden);
+  await go('One.md'); cmd('find'); $('f').value = 'line'; find(true);
+  await until('find in note', () => $('fn').textContent === '1 of 80'); press($('f'), 'Enter', {shiftKey: true});
+  await until('find wraps backwards', () => $('fn').textContent === '80 of 80' && sc.scrollTop > 0); press($('f'), 'Escape');
+  await until('find closes', () => $('findbar').hidden);
+  sc.scrollTop = 0; await go('Two.md'); click(doc.querySelector('.external-link')); click(doc.querySelector('.att'));
+  await until('live reload is ready', () => shows('Two.md')); outside('edit Two');
+  await until('live reload', () => shows('Two.md', 'EDITED'));
+  outside('edit Three'); await until('embedded note reloads', () => shows('Two.md', 'CHANGED'));
+  outside('add Late'); await until('missing link resolves', () => !!link('Late.md') && !!tree.querySelector('[data-n="Late.md"]'));
+  outside('snippet'); await until('snippet applies live', () => getComputedStyle(doc.querySelector('p')).textTransform === 'uppercase');
+  outside('remove Two'); await until('deleted note', () => !cur && doc.innerText.includes('moved or deleted'));
+  for (const c of ['theme', 'theme', 'aside', 'aside', 'bigger', 'actual']) cmd(c);
+  await until('commands leave no trace', () => ui.fs === null && ui.aside);
+});

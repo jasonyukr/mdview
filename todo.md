@@ -24,9 +24,9 @@ In priority order. macOS comes first, and CSS support must not regress.
   - [ ] Video and audio embeds
   - [ ] Opening PDFs and other attachments from links
   - [ ] Collapsed callouts, footnotes, image zoom
-- [ ] **Automated interface tests**: startup, opening a file, links, back and forward, search, live reload (both startup bugs so far were in the interface, which no test covers)
-- [ ] **Benchmark for opening and scrolling notes** kept in the repository; so far it only existed in a temporary copy
-- [ ] **CI** running the tests on every push (needs the remote)
+- [x] **Automated interface tests**: startup, opening a file, links, back and forward, search, live reload (both startup bugs so far were in the interface, which no test covers)
+- [x] **Benchmark for opening and scrolling notes** kept in the repository; so far it only existed in a temporary copy
+- [ ] **CI** running the tests on every push: written in `.github/workflows/test.yml`, starts with the first push to GitHub
 
 ## 3. Closer to Obsidian
 

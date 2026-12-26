@@ -387,7 +387,7 @@ impl App {
     fn page(&self) -> Res {
         let html = include_str!("../ui/index.html")
             .replace("/*CSS*/", include_str!("../ui/style.css"))
-            .replace("/*JS*/", include_str!("../ui/app.js"))
+            .replace("/*JS*/", &format!("{}{}", include_str!("../ui/app.js"), test_script()))
             .replace("PLATFORM", platform::NAME)
             .replace("NONCE", &self.nonce);
         let mut r = reply("text/html; charset=utf-8", html);
@@ -559,6 +559,14 @@ fn place_window(window: &Window, saved: &Value) {
     if saved["max"] == true {
         window.set_maximized(true);
     }
+}
+
+/// Appended to the page by tests/ui.rs.
+fn test_script() -> String {
+    if !cfg!(feature = "ui-test") {
+        return String::new();
+    }
+    std::env::var_os("MDVIEW_SCRIPT").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
 }
 
 /// Vaults known to Obsidian, most recently used first.
@@ -798,7 +806,9 @@ fn main() {
                         eprintln!("first note ready after {:?}", start.elapsed());
                     }
                     window.set_visible(true);
-                    window.set_focus();
+                    if !cfg!(feature = "ui-test") {
+                        window.set_focus();
+                    }
                     let _ = webview.focus();
                 }
                 Msg::Ready => {}

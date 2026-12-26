@@ -23,7 +23,9 @@ On Linux the shortcuts use Ctrl instead of Cmd. If the window stays blank (seen 
 **Development**
 
     cargo test                  # renderer, index and snippet tests
-    cargo run --release --example bench -- <vault>
+    cargo test --features ui-test --test ui -- --test-threads=1     # drives the real window
+    cargo run --release --example bench -- <vault>                  # index, search, render
+    MDVIEW_BENCH=<vault> cargo test --release --features ui-test --test ui -- --ignored --nocapture   # open, scroll
 
 ## Obsidian support
 Wikilinks, embeds, callouts, highlights, comments, tags, block ids, footnotes, math, properties, tasks, backlinks.
