@@ -62,6 +62,13 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 #top button:hover,#findbar button:hover{background:var(--hover);color:var(--ink)}#top button:disabled{opacity:.35;background:none}
 #crumb{flex:1;min-width:0;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--soft)}#crumb b{color:var(--ink);font-weight:600}
 #words{color:var(--faint);padding:0 8px;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:12px}
+#tabs{display:flex;gap:2px;flex:none;height:34px;padding:0 10px 4px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.mv-tab{flex:0 1 200px;min-width:84px;display:flex;align-items:center;gap:4px;padding:0 4px 0 10px;border-radius:6px;color:var(--soft)}
+.mv-tab span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mv-tab:hover{background:var(--hover)}.mv-tab.on{background:var(--sel);color:var(--ink)}
+.mv-tab button{width:20px;height:20px;display:grid;place-items:center;flex:none;border-radius:4px;opacity:0}.mv-tab button svg{width:12px;height:12px}
+.mv-tab:hover button,.mv-tab.on button,.mv-tab button:focus-visible{opacity:1}.mv-tab button:hover{background:var(--line)}
+.tabbed #findbar{top:82px}
 #findbar{position:absolute;right:16px;top:48px;z-index:5;display:flex;align-items:center;gap:2px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:9px;box-shadow:0 6px 20px #0002}
 #findbar input{width:200px;height:28px;border:0;background:none;padding:0 8px;outline:0}#fn{color:var(--faint);font-size:12px;padding:0 6px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #scroll{flex:1;overflow:auto;contain:paint}

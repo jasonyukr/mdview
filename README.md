@@ -16,6 +16,8 @@ A fast, read-only viewer for Obsidian vaults on macOS, with a Linux port in prog
     ./install-linux.sh          # installs into ~/.local
 
 It opens the last vault, or Obsidian's most recent one; `mdview <folder or note>` opens another. A note outside any vault opens with its neighbours and the files it links to, using your last vault's look and snippets; the sidebar starts hidden there.
+Files opened from Finder or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser.
+
 On Linux the shortcuts use Ctrl instead of Cmd. If the window stays blank (seen with some NVIDIA drivers), start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
 **Development**

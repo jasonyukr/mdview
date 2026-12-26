@@ -15,6 +15,8 @@ use std::time::SystemTime;
 pub struct Stamp(pub SystemTime, pub u64);
 
 pub struct Vault {
+    /// Set by the app; part of file URLs, since several vaults can be open.
+    pub id: u64,
     pub root: PathBuf,
     pub name: String,
     /// Set when a single note outside any vault was opened.
@@ -158,10 +160,11 @@ impl Vault {
 
     /// Index again the same way it was opened.
     pub fn reopen(&self) -> Vault {
-        match &self.loose {
+        let v = match &self.loose {
             Some(n) => Self::open_loose(&self.root, n, &self.settings),
             None => Self::open(&self.root),
-        }
+        };
+        Vault { id: self.id, ..v }
     }
 
     /// Folders holding indexed files, for watching a loose note without its whole tree.
@@ -188,6 +191,7 @@ impl Vault {
             .unwrap_or_default();
         let flag = |k: &str, d: bool| cfg.get(k).and_then(|v| v.as_bool()).unwrap_or(d);
         Vault {
+            id: 0,
             name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             root: root.to_path_buf(),
             loose,

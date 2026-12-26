@@ -8,7 +8,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 use tao::dpi::LogicalSize;
@@ -31,25 +31,55 @@ enum Msg {
     Open(PathBuf),
 }
 
-enum Slot {
-    Empty,
-    Loading,
-    Ready(Arc<Vault>),
-}
-
-struct App {
-    slot: Mutex<Slot>,
+/// An open vault, or a loose note with its neighbours. Tabs refer to it by id.
+struct Space {
+    id: u64,
+    root: PathBuf,
+    loose: bool,
+    vault: Mutex<Option<Arc<Vault>>>,
     loaded: Condvar,
-    /// Counts vault switches, so work started for an older vault is dropped.
-    epoch: AtomicU64,
-    /// Note requested by path (command line, Finder); handed out once.
-    pending: Mutex<Option<(PathBuf, String)>>,
-    docs: Mutex<VecDeque<(u64, Arc<Doc>)>>,
-    next_doc: AtomicU64,
-    search: AtomicU64,
+    closed: AtomicBool,
     links: LinkCache,
     backlinks: Mutex<HashMap<String, Vec<String>>>,
     watcher: Mutex<Option<RecommendedWatcher>>,
+}
+
+impl Space {
+    /// Waits until the first index is ready.
+    fn vault(&self) -> Arc<Vault> {
+        let mut v = self.vault.lock().unwrap();
+        loop {
+            match &*v {
+                Some(v) => return v.clone(),
+                None => v = self.loaded.wait(v).unwrap(),
+            }
+        }
+    }
+
+    fn peek(&self) -> Option<Arc<Vault>> {
+        self.vault.lock().unwrap().clone()
+    }
+
+    fn closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+}
+
+/// Requests to show something, handed to the page in order.
+struct Opens {
+    list: Vec<Value>,
+    /// The first request is still on its way, so the page should wait for it.
+    expected: bool,
+}
+
+struct App {
+    spaces: Mutex<Vec<Arc<Space>>>,
+    next_space: AtomicU64,
+    opens: Mutex<Opens>,
+    arrived: Condvar,
+    docs: Mutex<VecDeque<(u64, Arc<Doc>)>>,
+    next_doc: AtomicU64,
+    search: AtomicU64,
     config: Mutex<Value>,
     config_path: PathBuf,
     nonce: String,
@@ -63,75 +93,112 @@ impl App {
         let _ = self.proxy.lock().unwrap().send_event(m);
     }
 
-    fn vault(&self) -> Option<Arc<Vault>> {
-        let mut s = self.slot.lock().unwrap();
-        loop {
-            match &*s {
-                Slot::Empty => return None,
-                Slot::Ready(v) => return Some(v.clone()),
-                Slot::Loading => s = self.loaded.wait(s).unwrap(),
-            }
-        }
+    fn space(&self, id: u64) -> Option<Arc<Space>> {
+        self.spaces.lock().unwrap().iter().find(|s| s.id == id).cloned()
     }
 
-    /// Open a folder, or a note together with the vault around it.
-    fn open(self: &Arc<Self>, path: &Path, notify_page: bool) {
-        let Ok(path) = path.canonicalize() else { return };
+    /// Open a folder, or a note together with the vault around it. `here` reuses the current tab.
+    fn open(self: &Arc<Self>, path: &Path, here: bool) {
+        let Ok(path) = path.canonicalize() else { return self.request(None) };
         let (root, loose) = root_for(&path);
         let note = path.is_file().then(|| path.strip_prefix(&root).unwrap().to_string_lossy().into_owned());
-        *self.pending.lock().unwrap() = note.clone().map(|n| (root.clone(), n));
-        let epoch = {
-            let mut s = self.slot.lock().unwrap();
-            if let Slot::Ready(v) = &*s
-                && v.root == root
-                && v.loose.is_some() == loose
-                && note.as_ref().is_none_or(|n| v.get(n).is_some())
-            {
-                drop(s);
-                return self.send(Msg::Js("app.boot()".into()));
-            }
-            *s = Slot::Loading;
-            self.epoch.fetch_add(1, Ordering::SeqCst) + 1
-        };
         if !loose {
             self.save(|c| c["vault"] = json!(root));
         }
-        let app = self.clone();
+        let has = |v: &Vault| note.as_ref().is_none_or(|n| v.get(n).is_some());
+        let mut all = self.spaces.lock().unwrap();
+        let known = all.iter().find(|s| s.root == root && s.loose == loose && (!loose || s.peek().is_some_and(|v| has(&v)))).cloned();
+        let ask = |id: u64| Some(json!({"space": id, "note": note, "here": here}));
+        if let Some(space) = known {
+            drop(all);
+            let request = ask(space.id);
+            if space.peek().is_none_or(|v| has(&v)) {
+                return self.request(request);
+            }
+            // The file is newer than the index.
+            let app = self.clone();
+            std::thread::spawn(move || {
+                app.refresh(&space);
+                app.request(request);
+            });
+            return;
+        }
+        let space = Arc::new(Space {
+            id: self.next_space.fetch_add(1, Ordering::Relaxed) + 1,
+            root: root.clone(),
+            loose,
+            vault: Mutex::default(),
+            loaded: Condvar::new(),
+            closed: AtomicBool::new(false),
+            links: LinkCache::default(),
+            backlinks: Mutex::default(),
+            watcher: Mutex::default(),
+        });
+        all.push(space.clone());
+        drop(all);
+        // The page asks for the space right away and waits for the index there.
+        self.request(ask(space.id));
+        let (app, note) = (self.clone(), note.clone());
         std::thread::spawn(move || {
-            let v = Arc::new(match &note {
+            let mut v = match &note {
                 Some(n) if loose => {
                     let last = app.config.lock().unwrap()["vault"].as_str().map(PathBuf::from);
                     Vault::open_loose(&root, n, last.as_deref().unwrap_or(&root))
                 }
                 _ => Vault::open(&root),
-            });
-            {
-                let mut s = app.slot.lock().unwrap();
-                if app.epoch.load(Ordering::SeqCst) != epoch {
-                    return;
-                }
-                app.links.lock().unwrap().clear();
-                app.backlinks.lock().unwrap().clear();
-                *s = Slot::Ready(v.clone());
-            }
-            app.loaded.notify_all();
-            if notify_page {
-                app.send(Msg::Js("app.boot()".into()));
-            }
-            app.watch(epoch, &v);
-            app.link_index(&v, epoch);
+            };
+            v.id = space.id;
+            let v = Arc::new(v);
+            *space.vault.lock().unwrap() = Some(v.clone());
+            space.loaded.notify_all();
+            app.watch(&space, &v);
+            app.link_index(&space, &v);
         });
     }
 
-    fn link_index(&self, v: &Vault, epoch: u64) {
-        let map = v.backlinks(&self.links);
-        if self.epoch.load(Ordering::SeqCst) == epoch {
-            *self.backlinks.lock().unwrap() = map;
-            self.send(Msg::Js("app.linksReady()".into()));
+    fn request(&self, open: Option<Value>) {
+        let mut o = self.opens.lock().unwrap();
+        o.expected = false;
+        o.list.extend(open);
+        drop(o);
+        self.arrived.notify_all();
+        self.send(Msg::Js("app.opens()".into()));
+    }
+
+    /// The last tab using a space is gone. Dropping the watcher also ends its thread.
+    fn close(&self, id: u64) {
+        if self.opens.lock().unwrap().list.iter().any(|o| o["space"] == id) {
+            return;
+        }
+        let mut all = self.spaces.lock().unwrap();
+        if let Some(i) = all.iter().position(|s| s.id == id) {
+            let s = all.remove(i);
+            s.closed.store(true, Ordering::SeqCst);
+            s.watcher.lock().unwrap().take();
         }
     }
 
-    fn watch(self: &Arc<Self>, epoch: u64, v: &Vault) {
+    fn link_index(&self, space: &Space, v: &Vault) {
+        let map = v.backlinks(&space.links);
+        *space.backlinks.lock().unwrap() = map;
+        self.send(Msg::Js(format!("app.linksReady({})", space.id)));
+    }
+
+    /// Index again and tell the page what changed.
+    fn refresh(&self, space: &Space) {
+        let old = space.vault();
+        let new = Arc::new(old.reopen());
+        let files = old.files != new.files;
+        let changed = new.changed_since(&old);
+        if space.closed() || (!files && changed.is_empty()) {
+            return;
+        }
+        *space.vault.lock().unwrap() = Some(new.clone());
+        self.send(Msg::Js(format!("app.changed({},{},{files})", space.id, json!(changed))));
+        self.link_index(space, &new);
+    }
+
+    fn watch(self: &Arc<Self>, space: &Arc<Space>, v: &Vault) {
         let root = v.root.as_path();
         let (tx, rx) = mpsc::channel();
         let base = root.to_path_buf();
@@ -161,9 +228,12 @@ impl App {
         } else if w.watch(root, RecursiveMode::Recursive).is_err() {
             return;
         }
-        *self.watcher.lock().unwrap() = Some(w);
-        let app = self.clone();
-        // Ends when the watcher (and its sender) is replaced.
+        *space.watcher.lock().unwrap() = Some(w);
+        if space.closed() {
+            space.watcher.lock().unwrap().take();
+        }
+        let (app, space) = (self.clone(), space.clone());
+        // Ends when the watcher (and its sender) is dropped.
         std::thread::spawn(move || {
             while let Ok(first) = rx.recv() {
                 let (mut style, mut notes) = (first, !first);
@@ -174,29 +244,9 @@ impl App {
                 if style {
                     app.send(Msg::Js("app.restyle()".into()));
                 }
-                if !notes {
-                    continue;
+                if notes && !space.closed() {
+                    app.refresh(&space);
                 }
-                let Some(now) = app.vault() else { return };
-                if app.epoch.load(Ordering::SeqCst) != epoch {
-                    return;
-                }
-                let new = Arc::new(now.reopen());
-                {
-                    let mut s = app.slot.lock().unwrap();
-                    if app.epoch.load(Ordering::SeqCst) != epoch {
-                        return;
-                    }
-                    let Slot::Ready(old) = &*s else { return };
-                    let files = old.files != new.files;
-                    let changed = new.changed_since(old);
-                    if !files && changed.is_empty() {
-                        continue;
-                    }
-                    app.send(Msg::Js(format!("app.changed({},{files})", json!(changed))));
-                    *s = Slot::Ready(new.clone());
-                }
-                app.link_index(&new, epoch);
             }
         });
     }
@@ -229,19 +279,18 @@ impl App {
             return self.page();
         }
         if path == "/api/boot" {
-            let Some(v) = self.vault() else {
-                return ok_json(json!({"vault": null, "vaults": obsidian_vaults(), "ui": self.config.lock().unwrap()["ui"]}));
-            };
-            // A request for another vault stays queued until that one is loaded.
-            let open = self.pending.lock().unwrap().take_if(|p| p.0 == v.root).map(|p| p.1);
-            return ok_json(json!({
-                "vault": {"name": v.name, "root": v.root, "readable": v.readable_width, "loose": v.loose.is_some()},
-                "notes": v.notes().collect::<Vec<_>>(),
-                "vaults": obsidian_vaults(),
-                "ui": self.config.lock().unwrap()["ui"],
-                "open": open,
-                "look": appearance(&v.settings),
-            }));
+            return ok_json(json!({"vaults": obsidian_vaults(), "ui": self.config.lock().unwrap()["ui"]}));
+        }
+        if path == "/api/opens" {
+            let mut o = self.opens.lock().unwrap();
+            while o.expected {
+                o = self.arrived.wait(o).unwrap();
+            }
+            return ok_json(json!(std::mem::take(&mut o.list)));
+        }
+        if let Some((id, rel)) = path.strip_prefix("/file/").and_then(|p| p.split_once('/')) {
+            let space = id.parse().ok().and_then(|id| self.space(id));
+            return space.map_or_else(gone, |s| serve_file(&s.vault(), &mdview::vault::decode(rel), req));
         }
         if path == "/api/chunk" {
             return self.doc(num("doc")).and_then(|d| d.chunks.get(num("i") as usize).cloned()).map_or_else(gone, |c| reply("text/html", c));
@@ -253,11 +302,14 @@ impl App {
             });
             return reply("text/html", html.unwrap_or_default());
         }
-        let Some(v) = self.vault() else { return gone() };
-        if path == "/api/look" {
-            return ok_json(appearance(&v.settings));
-        }
+        let Some(space) = self.space(num("v")) else { return gone() };
+        let v = space.vault();
         match path {
+            "/api/space" => ok_json(json!({
+                "id": space.id, "name": v.name, "root": v.root, "readable": v.readable_width, "loose": space.loose,
+                "notes": v.notes().collect::<Vec<_>>(), "look": appearance(&v.settings),
+            })),
+            "/api/look" => ok_json(appearance(&v.settings)),
             "/api/notes" => ok_json(json!(v.notes().collect::<Vec<_>>())),
             "/api/note" => {
                 let Some(rel) = v.get(arg("p")) else { return gone() };
@@ -276,15 +328,12 @@ impl App {
                     "chunks": doc.chunks.len(), "toc": doc.toc, "words": doc.words, "classes": doc.classes, "embeds": doc.embeds,
                 }))
             }
-            "/api/backlinks" => ok_json(json!(self.backlinks.lock().unwrap().get(arg("p")).cloned().unwrap_or_default())),
+            "/api/backlinks" => ok_json(json!(space.backlinks.lock().unwrap().get(arg("p")).cloned().unwrap_or_default())),
             "/api/search" => {
                 let ticket = self.search.fetch_add(1, Ordering::Relaxed) + 1;
                 ok_json(json!(v.search(arg("q"), &self.search, ticket)))
             }
-            p => match p.strip_prefix("/file/") {
-                Some(rel) => serve_file(&v, &mdview::vault::decode(rel), req),
-                None => gone(),
-            },
+            _ => gone(),
         }
     }
 
@@ -311,7 +360,8 @@ impl App {
     fn ipc(self: &Arc<Self>, body: &str) {
         let Ok(m) = serde_json::from_str::<Value>(body) else { return };
         let arg = m["arg"].as_str().unwrap_or("");
-        let file = || self.vault().and_then(|v| v.get(arg).map(|r| v.abs(r)));
+        let space = m["space"].as_u64().unwrap_or(0);
+        let file = || self.space(space).map(|s| s.vault()).and_then(|v| v.get(arg).map(|r| v.abs(r)));
         match m["cmd"].as_str().unwrap_or("") {
             "error" => eprintln!("page: {arg}"),
             "ready" => self.send(Msg::Ready),
@@ -321,6 +371,7 @@ impl App {
             "quit" => self.send(Msg::Quit),
             "pick" => self.send(Msg::PickFolder),
             "vault" => self.open(Path::new(arg), true),
+            "close" => self.close(space),
             "ui" => self.save(|c| c["ui"] = m["value"].clone()),
             "url" => {
                 let scheme = arg.split(':').next().unwrap_or("").to_ascii_lowercase();
@@ -424,13 +475,14 @@ fn menu() -> Menu {
     let _ = app.append_items(&[&PredefinedMenuItem::about(None, None), &sep(), &PredefinedMenuItem::hide(None), &PredefinedMenuItem::hide_others(None), &sep(), &PredefinedMenuItem::quit(None)]);
     let file = Submenu::new("File", true);
     let _ = file.append_items(&[
+        &item("newtab", "New Tab", "cmd+KeyT"),
         &item("quick", "Go to Note…", "cmd+KeyO"),
         &item("pick", "Open Folder…", "cmd+shift+KeyO"),
         &sep(),
         &item("obsidian", "Open in Obsidian", "cmd+KeyE"),
         &item("reveal", "Show in Finder", "cmd+shift+KeyR"),
         &sep(),
-        &PredefinedMenuItem::close_window(None),
+        &item("closetab", "Close Tab", "cmd+KeyW"),
     ]);
     let edit = Submenu::new("Edit", true);
     let _ = edit.append_items(&[
@@ -460,7 +512,19 @@ fn menu() -> Menu {
         &sep(),
         &PredefinedMenuItem::fullscreen(None),
     ]);
-    let _ = m.append_items(&[&app, &file, &edit, &view]);
+    let window = Submenu::new("Window", true);
+    let _ = window.append_items(&[
+        &PredefinedMenuItem::minimize(None),
+        &sep(),
+        &item("nexttab", "Next Tab", "cmd+shift+BracketRight"),
+        &item("prevtab", "Previous Tab", "cmd+shift+BracketLeft"),
+        &sep(),
+    ]);
+    for n in 1..=9 {
+        let label = if n == 9 { "Last Tab".to_owned() } else { format!("Tab {n}") };
+        let _ = window.append(&item(&format!("tab{n}"), &label, &format!("cmd+Digit{n}")));
+    }
+    let _ = m.append_items(&[&app, &file, &edit, &view, &window]);
     m
 }
 
@@ -486,16 +550,13 @@ fn main() {
         .or_else(|| config["vault"].as_str().map(PathBuf::from).filter(|p| p.is_dir()))
         .or_else(|| obsidian_vaults().first().map(PathBuf::from));
     let app = Arc::new(App {
-        slot: Mutex::new(if first.is_some() { Slot::Loading } else { Slot::Empty }),
-        loaded: Condvar::new(),
-        epoch: AtomicU64::new(0),
-        pending: Mutex::default(),
+        spaces: Mutex::default(),
+        next_space: AtomicU64::new(0),
+        opens: Mutex::new(Opens { list: vec![], expected: first.is_some() }),
+        arrived: Condvar::new(),
         docs: Mutex::default(),
         next_doc: AtomicU64::new(0),
         search: AtomicU64::new(0),
-        links: LinkCache::default(),
-        backlinks: Mutex::default(),
-        watcher: Mutex::default(),
         config: Mutex::new(config.clone()),
         config_path,
         nonce: seed.iter().map(|b| format!("{b:02x}")).collect(),
@@ -554,10 +615,10 @@ fn main() {
         .with_navigation_handler(|u| u.trim_end_matches('/') == ORIGIN)
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_drag_drop_handler(move |e| {
-            if let DragDropEvent::Drop { paths, .. } = e
-                && let Some(f) = paths.into_iter().next()
-            {
-                let _ = p.send_event(Msg::Open(f));
+            if let DragDropEvent::Drop { paths, .. } = e {
+                for f in paths {
+                    let _ = p.send_event(Msg::Open(f));
+                }
             }
             true
         })
@@ -591,9 +652,9 @@ fn main() {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             #[cfg(target_os = "macos")]
             Event::Opened { urls } => {
-                if let Some(p) = urls.iter().find_map(|u| u.to_file_path().ok()) {
+                for p in urls.iter().filter_map(|u| u.to_file_path().ok()) {
                     fallback = None;
-                    app.open(&p, true);
+                    app.open(&p, false);
                 }
             }
             Event::MainEventsCleared => {
@@ -621,7 +682,7 @@ fn main() {
                 }
                 Msg::Zoom => window.set_maximized(!window.is_maximized()),
                 Msg::Title(t) => window.set_title(&t),
-                Msg::Open(p) => app.open(&p, true),
+                Msg::Open(p) => app.open(&p, false),
                 Msg::PickFolder => {
                     if let Some(p) = rfd::FileDialog::new().set_title("Open a vault or folder").pick_folder() {
                         app.open(&p, true);

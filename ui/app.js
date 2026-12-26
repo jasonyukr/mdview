@@ -1,6 +1,6 @@
 'use strict';
 const $ = i => document.getElementById(i), E = encodeURIComponent;
-const ipc = (cmd, arg, value) => window.ipc.postMessage(JSON.stringify({cmd, arg, value}));
+const ipc = (cmd, arg, value) => window.ipc.postMessage(JSON.stringify({cmd, arg, value, space: tab?.space.id}));
 const get = async u => { const r = await fetch(u); if (!r.ok) throw r.status; return r.json(); };
 const el = (t, c, s) => { const e = document.createElement(t); if (c) e.className = c; if (s != null) e.textContent = s; return e; };
 const nfc = s => s.normalize('NFC'), root = document.documentElement;
@@ -9,14 +9,16 @@ const sorter = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'}
 const title = p => nfc(p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/i, ''));
 const folder = p => nfc(p.slice(0, Math.max(0, p.lastIndexOf('/'))));
 
-let vault = null, vaults = [], notes = [], cur = null, seq = 0, toc = [];
-let hist = [], at = -1, loading = Promise.resolve();
+// A space is an open vault (or a loose note with its neighbours); each tab shows one note of a space.
+const spaces = new Map();
+let tabs = [], tab = null; // tab: {space, hist: [{path, anchor, y}], at, side}
+let vaults = [], cur = null, seq = 0, toc = [], loading = Promise.resolve();
+const api = (name, args = '') => `/api/${name}?v=${tab.space.id}${args}`;
 let ui = {theme: null, fs: null, side: true, aside: true, props: false, last: {}, open: {}};
 
 let ob = {}; // appearance chosen in Obsidian
 // A single file opened from outside a vault starts without the sidebar; showing it there is not saved.
-let looseSide = false;
-const sideOn = () => vault?.loose ? looseSide : ui.side;
+const sideOn = () => tab?.space.loose ? tab.side : ui.side;
 let saveT;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => ipc('ui', '', ui), 300); };
 const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -53,7 +55,7 @@ dark.addEventListener('change', look);
 let top_;
 function buildTree() {
   top_ = {dirs: new Map(), files: []};
-  for (const p of notes) {
+  for (const p of tab.space.notes) {
     const parts = p.split('/'); let n = top_;
     for (let i = 0; i < parts.length - 1; i++) {
       if (!n.dirs.has(parts[i])) n.dirs.set(parts[i], {dirs: new Map(), files: []});
@@ -65,7 +67,7 @@ function buildTree() {
   tree.replaceChildren(level(top_, '', 0));
   tree.scrollTop = y;
 }
-const opened = () => ui.open[vault.root] ||= [];
+const opened = () => ui.open[tab.space.root] ||= [];
 // Folder contents are only built when the folder is opened.
 function level(node, prefix, d) {
   const f = document.createDocumentFragment();
@@ -96,7 +98,7 @@ function reveal(path) {
 }
 tree.onclick = e => {
   const b = e.target.closest('.mv-row'); if (!b) return;
-  if (b.dataset.n) return go(b.dataset.n);
+  if (b.dataset.n) return follow(e, b.dataset.n);
   const p = b.dataset.dir, o = opened(), i = o.indexOf(p);
   i < 0 ? o.push(p) : o.splice(i, 1);
   b._toggle(i < 0); save();
@@ -106,19 +108,19 @@ tree.onclick = e => {
 async function show(path, {anchor, y = 0, keep} = {}) {
   const n = ++seq;
   let d;
-  try { d = await get('/api/note?p=' + E(path)); } catch { if (n === seq) blank('This note is no longer in the vault'); return; }
+  try { d = await get(api('note', '&p=' + E(path))); } catch { if (n === seq) blank('This note is no longer in the vault'); return; }
   if (n !== seq) return;
   if (keep) y = sc.scrollTop;
   cur = d; toc = d.toc;
   doc.className = 'markdown-preview-view markdown-rendered ' + d.classes.join(' ');
-  if (vault.readable) doc.classList.add('is-readable-line-width');
+  if (tab.space.readable) doc.classList.add('is-readable-line-width');
   const sizer = el('div', 'markdown-preview-sizer markdown-preview-section');
   sizer.innerHTML = d.html; doc.replaceChildren(sizer);
   prepare(doc, d);
   $('crumb').replaceChildren(folder(d.path) ? nfc(folder(d.path)).replaceAll('/', ' / ') + ' / ' : '', el('b', '', nfc(d.title)));
   $('words').textContent = d.words.toLocaleString() + ' words';
   ipc('title', nfc(d.title));
-  ui.last[vault.root] = d.path; save();
+  ui.last[tab.space.root] = d.path; save(); drawTabs();
   outline(); links(); if (!keep) reveal(d.path);
   sc.scrollTop = y;
   loading = rest(d, n);
@@ -165,20 +167,82 @@ doc.addEventListener('error', e => {
 }, true);
 
 function go(path, anchor) {
-  if (at >= 0 && hist[at]) hist[at].y = sc.scrollTop;
-  if (cur && cur.path === path && anchor) { hist = hist.slice(0, ++at); hist.push({path, anchor}); nav(); return jump(anchor, 0, seq); }
-  if (cur && cur.path === path) return;
-  hist = hist.slice(0, ++at); hist.push({path, anchor}); nav();
-  return show(path, {anchor});
+  const t = tab, same = cur && cur.path === path;
+  if (same && !anchor) return;
+  leave();
+  t.hist = t.hist.slice(0, ++t.at); t.hist.push({path, anchor}); nav();
+  return same ? jump(anchor, 0, seq) : show(path, {anchor});
 }
+function leave() { const h = tab?.hist[tab.at]; if (h && cur) h.y = sc.scrollTop; }
 function step(n) {
-  if (!hist[at + n]) return;
-  hist[at].y = sc.scrollTop; at += n; nav();
-  const h = hist[at];
+  const h = tab?.hist[tab.at + n]; if (!h) return;
+  leave(); tab.at += n; nav();
   if (cur && cur.path === h.path) sc.scrollTop = h.y || 0;
-  else show(h.path, {y: h.y || 0, anchor: h.y == null ? h.anchor : null});
+  else revisit(h);
 }
-function nav() { $('back').disabled = at <= 0; $('fwd').disabled = at >= hist.length - 1; }
+const revisit = h => show(h.path, {y: h.y || 0, anchor: h.y == null ? h.anchor : null});
+function nav() { $('back').disabled = !tab || tab.at <= 0; $('fwd').disabled = !tab || tab.at >= tab.hist.length - 1; }
+
+// ---------- tabs
+const newTabKey = e => e.button === 1 || (root.classList.contains('mac') ? e.metaKey : e.ctrlKey);
+const follow = (e, path, anchor) => newTabKey(e) ? newTab(tab.space, path, anchor) : go(path, anchor);
+async function loadSpace(id) {
+  if (!spaces.has(id)) spaces.set(id, await get('/api/space?v=' + id));
+  return spaces.get(id);
+}
+async function newTab(space, path, anchor) {
+  const t = {space, hist: [], at: -1, side: false};
+  tabs.splice(tab ? tabs.indexOf(tab) + 1 : tabs.length, 0, t);
+  activate(t);
+  if (path) await go(path, anchor);
+}
+/** Switch to a tab. Its note is drawn again, so it is always up to date. */
+function activate(t) {
+  if (t === tab) return;
+  leave();
+  const from = tab?.space; tab = t; cur = null; ++seq;
+  if (t.space !== from) useSpace();
+  look(); nav(); drawTabs();
+  const h = t.hist[t.at];
+  if (h) return revisit(h);
+  const o = el('button', '', 'Go to note'); o.onclick = () => cmd('quick');
+  blank('New tab', [o]);
+}
+function useSpace() {
+  const s = tab.space;
+  $('vault').textContent = nfc(s.name);
+  document.body.classList.toggle('readable', s.readable);
+  q.value = ''; search(); restyle(s.look); setNotes(s.notes); buildTree();
+}
+function closeTab(t) {
+  const i = tabs.indexOf(t); if (i < 0) return;
+  if (tabs.length === 1) return ipc('quit');
+  tabs.splice(i, 1);
+  if (t === tab) { tab = null; activate(tabs[Math.min(i, tabs.length - 1)]); } else drawTabs();
+  release(t.space);
+}
+/** Lets the app stop indexing and watching a space no tab shows any more. */
+function release(s) {
+  if (tabs.some(t => t.space === s)) return;
+  spaces.delete(s.id);
+  window.ipc.postMessage(JSON.stringify({cmd: 'close', space: s.id}));
+}
+function drawTabs() {
+  const box = $('tabs'), many = tabs.length > 1;
+  box.hidden = !many; document.body.classList.toggle('tabbed', many);
+  if (!many) return box.replaceChildren();
+  box.replaceChildren(...tabs.map(t => {
+    const p = t.hist[t.at]?.path, b = el('div', 'mv-tab' + (t === tab ? ' on' : '')), x = el('button');
+    b.role = 'tab'; b.tabIndex = 0; b.ariaSelected = t === tab; b.title = nfc(t.space.name + (p ? ' / ' + p : ''));
+    x.title = 'Close tab'; x.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+    b.append(el('span', '', p ? title(p) : 'New tab'), x);
+    b.onclick = e => x.contains(e.target) ? closeTab(t) : activate(t);
+    b.onauxclick = e => { if (e.button === 1) closeTab(t); };
+    b.onkeydown = e => { if (e.target === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); activate(t); } };
+    return b;
+  }));
+  box.querySelector('.on')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+}
 
 function outline() {
   const min = Math.min(...toc.map(h => h.level));
@@ -205,13 +269,18 @@ function spy() {
 }
 sc.addEventListener('scroll', () => { spying ||= requestAnimationFrame(spy); }, {passive: true});
 async function links() {
-  const p = cur.path, l = await get('/api/backlinks?p=' + E(p)).catch(() => []);
-  if (!cur || cur.path !== p) return;
+  const p = cur.path, t = tab, l = await get(api('backlinks', '&p=' + E(p))).catch(() => []);
+  if (t !== tab || !cur || cur.path !== p) return;
   $('back-links').replaceChildren(...(l.length ? [el('div', 'mv-cap', `Linked from ${l.length} ${l.length === 1 ? 'note' : 'notes'}`)] : []),
     ...l.map(n => { const b = el('button', 'mv-row', title(n)); b.dataset.n = n; b.title = nfc(n); return b; }));
 }
-$('back-links').onclick = e => { const b = e.target.closest('.mv-row'); if (b) go(b.dataset.n); };
+$('back-links').onclick = e => { const b = e.target.closest('.mv-row'); if (b) follow(e, b.dataset.n); };
 
+// Middle click opens a new tab wherever a click would open a note.
+document.addEventListener('auxclick', e => {
+  const a = e.button === 1 && e.target.closest('[data-n]');
+  if (a) { e.preventDefault(); if (!$('palette').hidden) closePalette(); follow(e, a.dataset.n, a.dataset.a); }
+});
 doc.addEventListener('click', e => {
   const c = e.target.closest('.mv-copy');
   if (c) {
@@ -222,7 +291,7 @@ doc.addEventListener('click', e => {
   const a = e.target.closest('a');
   if (a) {
     e.preventDefault(); const d = a.dataset;
-    if (d.n) go(d.n, d.a); else if (d.a) jump(d.a, 0, seq);
+    if (d.n) follow(e, d.n, d.a); else if (d.a) jump(d.a, 0, seq);
     else if (d.ext) ipc('url', d.ext); else if (d.f) ipc('file', d.f);
     else if (a.classList.contains('tag')) { q.value = a.textContent; search(); }
     else if (/^(https?|mailto):/i.test(a.getAttribute('href') || '')) ipc('url', a.getAttribute('href'));
@@ -245,7 +314,7 @@ async function search() {
   const s = nfc(q.value.trim()), n = ++sn;
   if (!s) { hits.hidden = true; tree.hidden = false; return; }
   if (!sideOn()) cmd('side');
-  const r = await get('/api/search?q=' + E(s)).catch(() => []);
+  const r = await get(api('search', '&q=' + E(s))).catch(() => []);
   if (n !== sn) return;
   const words = s.split(/\s+/);
   tree.hidden = true; hits.hidden = false; hits.scrollTop = 0;
@@ -257,18 +326,18 @@ async function search() {
     return b;
   }) : [el('div', 'mv-none', `No notes contain “${s}”`)]));
 }
-async function pick(b) {
+async function pick(b, e) {
   if (!b) return;
   hits.querySelector('.on')?.classList.remove('on'); b.classList.add('on');
-  await go(b.dataset.n);
+  await follow(e, b.dataset.n);
   // Take the reader to the first match.
   $('f').value = q.value.trim().split(/\s+/)[0]; await loading; find(true);
 }
-hits.onclick = e => pick(e.target.closest('.mv-hit'));
+hits.onclick = e => pick(e.target.closest('.mv-hit'), e);
 q.onkeydown = e => {
   if (e.isComposing) return;
   if (e.key === 'Escape') { q.value = ''; search(); sc.focus(); }
-  if (e.key === 'Enter') pick(hits.querySelector('.mv-hit'));
+  if (e.key === 'Enter') pick(hits.querySelector('.mv-hit'), e);
 };
 
 // ---------- find in note
@@ -340,9 +409,9 @@ function score(n, words) {
 }
 function suggest() {
   const words = nfc($('p').value).toLowerCase().split(/\s+/).filter(Boolean);
-  const recent = [...new Set(hist.map(h => h.path).reverse())].slice(1);
+  const recent = [...new Set(tab.hist.map(h => h.path).reverse())].slice(1);
   const r = words.length ? index.map(n => [score(n, words), n.path]).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0]).slice(0, 40).map(x => x[1])
-    : [...recent, ...notes.filter(n => !recent.includes(n))].slice(0, 40);
+    : [...recent, ...tab.space.notes.filter(n => !recent.includes(n))].slice(0, 40);
   pi = 0;
   $('plist').replaceChildren(...(r.length ? r.map((p, i) => {
     const b = el('button', 'mv-hit' + (i ? '' : ' on')), t = el('b'); t.append(el('span', '', title(p))); b.append(t); b.dataset.n = p;
@@ -355,19 +424,19 @@ $('p').onkeydown = e => {
   if (e.isComposing) return;
   const l = $('plist').querySelectorAll('.mv-hit');
   if (e.key === 'Escape') closePalette();
-  else if (e.key === 'Enter' && l[pi]) { closePalette(); go(l[pi].dataset.n); }
+  else if (e.key === 'Enter' && l[pi]) { closePalette(); follow(e, l[pi].dataset.n); }
   else if (/^Arrow(Up|Down)$/.test(e.key) && l.length) {
     e.preventDefault(); l[pi].classList.remove('on'); pi = (pi + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length;
     l[pi].classList.add('on'); l[pi].scrollIntoView({block: 'nearest'});
   }
 };
-$('palette').onclick = e => { const b = e.target.closest('.mv-hit'); if (b) { closePalette(); go(b.dataset.n); } else if (e.target === $('palette')) closePalette(); };
+$('palette').onclick = e => { const b = e.target.closest('.mv-hit'); if (b) { closePalette(); follow(e, b.dataset.n); } else if (e.target === $('palette')) closePalette(); };
 
 // ---------- vault switcher
 $('vault').onclick = e => {
   e.stopPropagation(); const m = $('menu'); if (!m.hidden) return m.hidden = true;
   m.replaceChildren(...vaults.map(v => {
-    const b = el('button', 'mv-row' + (vault && v === vault.root ? ' on' : ''), nfc(v.split('/').pop())); b.append(el('small', '', nfc(v.split('/').slice(0, -1).join('/'))));
+    const b = el('button', 'mv-row' + (v === tab?.space.root ? ' on' : ''), nfc(v.split('/').pop())); b.append(el('small', '', nfc(v.split('/').slice(0, -1).join('/'))));
     b.onclick = () => ipc('vault', v); return b;
   }));
   const o = el('button', 'mv-row', 'Open folder…'); o.onclick = () => ipc('pick'); m.append(o); m.hidden = false;
@@ -376,14 +445,19 @@ document.addEventListener('click', () => { $('menu').hidden = true; });
 
 // ---------- commands
 function cmd(c) {
+  if (!tab && !['pick', 'quit', 'closetab', 'theme', 'bigger', 'smaller', 'actual', 'aside', 'side'].includes(c)) return;
+  if (/^tab\d$/.test(c)) { const t = c === 'tab9' ? tabs.at(-1) : tabs[c[3] - 1]; return t && activate(t); }
   switch (c) {
     case 'quick': $('palette').hidden = false; $('p').value = ''; suggest(); $('p').focus(); break;
     case 'search': if (!sideOn()) cmd('side'); q.focus(); q.select(); break;
     case 'find': $('findbar').hidden = false; { const s = String(getSelection()).trim(); if (s && !s.includes('\n')) $('f').value = s; } $('f').focus(); $('f').select(); find(true); break;
     case 'pick': case 'quit': ipc(c); break;
+    case 'newtab': newTab(tab.space); cmd('quick'); break;
+    case 'closetab': tab ? closeTab(tab) : ipc('quit'); break;
+    case 'nexttab': case 'prevtab': activate(tabs[(tabs.indexOf(tab) + (c === 'nexttab' ? 1 : -1) + tabs.length) % tabs.length]); break;
     case 'back': step(-1); break;
     case 'forward': step(1); break;
-    case 'side': if (vault?.loose) looseSide = !looseSide; else { ui.side = !ui.side; save(); } look(); break;
+    case 'side': if (tab?.space.loose) tab.side = !tab.side; else { ui.side = !ui.side; save(); } look(); break;
     case 'aside': ui.aside = !ui.aside; look(); save(); spy(); break;
     case 'theme': ui.theme = root.classList.contains('dark') ? 'light' : 'dark'; if (ui.theme === obBase()) ui.theme = null; look(); save(); break;
     case 'bigger': case 'smaller': ui.fs = Math.min(26, Math.max(11, size() + (c === 'bigger' ? 1 : -1))); look(); save(); break;
@@ -393,7 +467,7 @@ function cmd(c) {
 }
 $('top').addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b) cmd(b.dataset.cmd); });
 for (const d of document.querySelectorAll('.drag')) d.addEventListener('mousedown', e => {
-  if (e.button || e.target.closest('button')) return;
+  if (e.button || e.target.closest('button,.mv-tab')) return;
   e.preventDefault(); ipc(e.detail === 2 ? 'zoom' : 'drag');
 });
 document.addEventListener('keydown', e => {
@@ -402,9 +476,13 @@ document.addEventListener('keydown', e => {
   else if (!$('findbar').hidden) closeFind(); else unpaint();
 });
 
+document.addEventListener('keydown', e => {
+  if (e.key === 'Tab' && e.ctrlKey) { e.preventDefault(); cmd(e.shiftKey ? 'prevtab' : 'nexttab'); }
+});
 // macOS handles these through its menu bar.
 if (!root.classList.contains('mac')) {
-  const keys = {KeyO: 'quick', KeyE: 'obsidian', KeyF: 'find', BracketLeft: 'back', BracketRight: 'forward', Backslash: 'side', Equal: 'bigger', Minus: 'smaller', Digit0: 'actual', KeyQ: 'quit', KeyW: 'quit'};
+  const keys = {KeyO: 'quick', KeyE: 'obsidian', KeyF: 'find', BracketLeft: 'back', BracketRight: 'forward', Backslash: 'side', Equal: 'bigger', Minus: 'smaller', Digit0: 'actual', KeyQ: 'quit', KeyW: 'closetab', KeyT: 'newtab', PageDown: 'nexttab', PageUp: 'prevtab'};
+  for (let n = 1; n <= 9; n++) keys['Digit' + n] = 'tab' + n;
   const shifted = {KeyO: 'pick', KeyR: 'reveal', KeyF: 'search', Backslash: 'aside', KeyD: 'theme', Equal: 'bigger'};
   document.addEventListener('keydown', e => {
     const c = e.altKey && !e.ctrlKey ? {ArrowLeft: 'back', ArrowRight: 'forward'}[e.code] : e.ctrlKey && !e.altKey && (e.shiftKey ? shifted : keys)[e.code];
@@ -417,38 +495,52 @@ function blank(msg, body) {
   cur = null; toc = []; const d = el('div', 'mv-empty'); d.append(el('h2', '', msg), ...(body || []));
   doc.replaceChildren(d); $('toc').replaceChildren(); $('back-links').replaceChildren(); $('crumb').textContent = ''; $('words').textContent = '';
 }
-function setNotes(l) { notes = l; index = l.map(path => ({path, t: title(path).toLowerCase(), p: nfc(path).toLowerCase()})); }
+function setNotes(l) { tab.space.notes = l; index = l.map(path => ({path, t: title(path).toLowerCase(), p: nfc(path).toLowerCase()})); }
 
 window.app = {
   cmd,
-  async restyle() { restyle(await get('/api/look')); },
-  linksReady() { if (cur) links(); },
-  async changed(files, list) {
-    if (list) { setNotes(await get('/api/notes')); buildTree(); }
-    if (cur && !notes.includes(cur.path)) { ++seq; blank('This note was moved or deleted'); }
+  async restyle() {
+    // A loose note borrows another vault's look, so every open space may be affected.
+    for (const s of spaces.values()) s.look = await get('/api/look?v=' + s.id).catch(() => s.look);
+    if (tab) restyle(tab.space.look);
+  },
+  linksReady(id) { if (cur && tab.space.id === id) links(); },
+  async changed(id, files, list) {
+    const s = spaces.get(id); if (!s) return;
+    if (list) s.notes = await get('/api/notes?v=' + id).catch(() => s.notes);
+    // Tabs in the background are drawn again when they are shown.
+    if (tab?.space !== s) return;
+    if (list) { setNotes(s.notes); buildTree(); }
+    if (cur && !s.notes.includes(cur.path)) { ++seq; blank('This note was moved or deleted'); }
     // Redraw for the note itself, a note it embeds, or a missing target that may exist now.
     else if (cur && (files.some(f => f === cur.path || cur.embeds.includes(f)) || (list && doc.querySelector('.is-unresolved,.mv-lost')))) show(cur.path, {keep: true});
     if (q.value.trim()) search();
   },
-  // One at a time: at launch the page's own call and a file from Finder can coincide,
-  // and only the first of them is told which note to open.
-  boot() { return booting = booting.catch(() => {}).then(boot); }
+  // One at a time, in the order the requests were made.
+  opens() { return opening = opening.then(opens).catch(report); }
 };
-let booting = Promise.resolve();
-async function boot() {
+let opening = (async () => {
   const b = await get('/api/boot');
-  ui = {...ui, ...b.ui}; vaults = b.vaults; restyle(b.look);
-  if (!b.vault) {
+  ui = {...ui, ...b.ui}; vaults = b.vaults; look();
+})();
+async function opens() {
+  for (const o of await get('/api/opens')) {
+    const s = await loadSpace(o.space).catch(() => null); if (!s) continue;
+    const shown = o.note && tabs.find(t => t.space === s && t.hist[t.at]?.path === o.note);
+    if (shown) { await activate(shown); continue; }
+    if (tab && (o.here || tab.at < 0)) {
+      // Reuse this tab: chosen from the vault menu, or still empty.
+      const old = tab.space;
+      if (old !== s || o.note) { Object.assign(tab, {space: s, hist: [], at: -1, side: false}); cur = null; ++seq; useSpace(); look(); nav(); release(old); }
+    } else await newTab(s);
+    const last = ui.last[s.root], p = o.note || (s.notes.includes(last) ? last : s.notes[0]);
+    if (p && (o.note || !cur)) await go(p); else if (!cur) blank('No Markdown notes in this folder');
+  }
+  if (!tab) {
     $('vault').textContent = 'No vault';
     const o = el('button', '', 'Open folder…'); o.onclick = () => ipc('pick');
-    blank('Open a folder of Markdown notes', [o]); return ipc('ready');
+    blank('Open a folder of Markdown notes', [o]);
   }
-  if (!vault || vault.root !== b.vault.root) { hist = []; at = -1; cur = null; q.value = ''; search(); looseSide = false; }
-  vault = b.vault; look(); $('vault').textContent = nfc(vault.name);
-  document.body.classList.toggle('readable', vault.readable);
-  setNotes(b.notes); buildTree(); nav();
-  const p = b.open || (cur ? null : notes.includes(ui.last[vault.root]) ? ui.last[vault.root] : notes[0]);
-  if (p) await go(p); else if (!cur) blank('No Markdown notes in this folder');
   ipc('ready');
 }
-app.boot();
+app.opens();

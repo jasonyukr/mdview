@@ -4,7 +4,7 @@ In priority order. macOS comes first, and CSS support must not regress.
 
 ## 1. Daily use
 
-- [ ] **Tabs**
+- [x] **Tabs**
   - Files opened from Finder or by drag and drop open in a new tab, so they no longer replace the current note
   - ⌘-click a link opens a new tab; a plain click stays in the current one
   - ⌘T, ⌘W, ⇧⌘[ and ⇧⌘], ⌘1–9; ⌘W closes the window on the last tab

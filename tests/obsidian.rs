@@ -51,7 +51,7 @@ fn wikilinks() {
 fn markdown_links_and_images() {
     has("[x](dir/b.md#Sub)", r#"data-href="dir/b.md#Sub" data-a="h:sub">x</a>"#);
     has("[x](%ED%95%9C%EA%B8%80%20%EB%85%B8%ED%8A%B8.md)", r#"data-n="한글 노트.md""#);
-    has("![](img/p%20q.png)", r#"src="/file/img/p%20q.png""#);
+    has("![](img/p%20q.png)", r#"src="/file/0/img/p%20q.png""#);
     has("![[p q.png|300]]", "width:300px");
     has("![cap|300x200](img/p%20q.png)", "width:300px;height:200px");
     has("[x](https://e.com)", r#"data-ext="https://e.com""#);
@@ -206,7 +206,7 @@ fn loose_note_does_not_index_the_tree() {
     assert_eq!(root_for(&d.join("docs/a.md")), (d.clone(), true));
     let v = Vault::open_loose(&d, "docs/a.md", &d);
     assert_eq!(v.files, ["docs/a.md", "docs/q.png", "docs/side.md", "docs/sub/b.md", "docs/sub/c.md", "img/p.png"]);
-    assert!(render(&v, "docs/a.md", "![](../img/p.png)").chunks[0].contains("/file/img/p.png"));
+    assert!(render(&v, "docs/a.md", "![](../img/p.png)").chunks[0].contains("/file/0/img/p.png"));
     assert_eq!(v.reopen().files, v.files);
     assert_eq!(root_for(&d), (d.clone(), false));
 }

@@ -59,8 +59,8 @@ pub struct Doc {
     pub embeds: Vec<String>,
 }
 
-pub fn file_url(rel: &str) -> String {
-    format!("/file/{}", utf8_percent_encode(rel, PATH))
+pub fn file_url(vault: &Vault, rel: &str) -> String {
+    format!("/file/{}/{}", vault.id, utf8_percent_encode(rel, PATH))
 }
 
 pub fn slug(s: &str) -> String {
@@ -791,7 +791,7 @@ impl Renderer<'_> {
         if is_note(target) {
             return self.embed_note(&target.to_owned(), anchor);
         }
-        let url = file_url(target);
+        let url = file_url(self.vault, target);
         let ext = target.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         match ext.as_str() {
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "heic" | "heif" | "tif" | "tiff" => {
@@ -956,7 +956,7 @@ impl Renderer<'_> {
         let html = HTML_SRC.replace_all(&html, |c: &Captures| {
             let src = c.get(2).or(c.get(3)).map_or("", |m| m.as_str());
             let url = match self.vault.resolve(&decode(src), note) {
-                Some(f) if !is_external(src) => file_url(f),
+                Some(f) if !is_external(src) => file_url(self.vault, f),
                 _ => src.to_owned(),
             };
             format!("{}\"{url}\"", &c[1])
