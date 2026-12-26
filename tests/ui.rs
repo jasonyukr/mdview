@@ -34,11 +34,15 @@ impl Drop for Running {
 
 const PIC: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="green"/></svg>"#;
 
-fn sample() -> Tmp {
+fn empty() -> Tmp {
     static N: AtomicU32 = AtomicU32::new(0);
     let d = std::env::temp_dir().join(format!("mdview-ui-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&d).unwrap();
-    let t = Tmp(d.canonicalize().unwrap());
+    Tmp(d.canonicalize().unwrap())
+}
+
+fn sample() -> Tmp {
+    let t = empty();
     let lines: String = (1..=80).map(|i| format!("Line {i} of One\n\n")).collect();
     t.write("v/.obsidian/app.json", "{}");
     t.write("v/.obsidian/appearance.json", "{}");
@@ -123,6 +127,24 @@ fn reading() {
     });
     assert!(log.contains(&"OPEN https://example.com/x".to_owned()), "{log:#?}");
     assert!(log.contains(&format!("OPEN {}", t.path("v/doc.docx").display())), "{log:#?}");
+}
+
+/// Every reading setting of Obsidian, first without any `.obsidian` folder and then changed live.
+#[test]
+fn settings() {
+    let t = empty();
+    let note = "---\nkey: value\n---\n# A\none\n\n## B\ntwo\nmore\n\n- x\n  - y\n\n### C\nthree\n\n# D\nfour[^1]\n\n```\ncode\n```\n\n[^1]: foot\n";
+    t.write("v/Note.md", note);
+    for (name, age) in [("b", 10), ("a", 30), ("c", 20)] {
+        t.write(&format!("v/{name}.md"), "word");
+        let f = std::fs::File::options().write(true).open(t.path(&format!("v/{name}.md"))).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(age * 3600)).unwrap();
+    }
+    t.write("v/x.docx", "");
+    run(&t, "settings", &[t.path("v")], |s| {
+        let (file, text) = s.split_once(' ').unwrap();
+        t.write(&format!("v/.obsidian/{file}"), text);
+    });
 }
 
 #[test]

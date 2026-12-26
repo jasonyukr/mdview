@@ -114,7 +114,7 @@ pub fn render(vault: &Vault, rel: &str, src: &str) -> Doc {
         ids: HashMap::new(),
     };
     r.out.push_str("<div class=\"mod-header mod-ui\">");
-    if vault.inline_title {
+    if vault.prefs.show_inline_title {
         r.out.push_str("<h1 class=inline-title>");
         esc(stem(rel), &mut r.out);
         r.out.push_str("</h1>");
@@ -635,7 +635,7 @@ impl Renderer<'_> {
                         self.callout_body(details);
                         self.out.push_str("<p>");
                         mark = None;
-                    } else if matches!(e, Event::HardBreak) || !self.vault.strict_breaks {
+                    } else if matches!(e, Event::HardBreak) || !self.vault.prefs.strict_line_breaks {
                         self.out.push_str("<br>");
                     } else {
                         self.out.push('\n');
@@ -738,7 +738,7 @@ impl Renderer<'_> {
         self.out.push('$');
         for (i, line) in t.split('\n').enumerate() {
             if i > 0 {
-                self.out.push_str(if self.vault.strict_breaks { "\n" } else { "<br>" });
+                self.out.push_str(if self.vault.prefs.strict_line_breaks { "\n" } else { "<br>" });
             }
             let ev: Vec<Event> = Parser::new_ext(line, options() - Options::ENABLE_MATH).collect();
             let inline = match &ev[..] {

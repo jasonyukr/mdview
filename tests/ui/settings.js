@@ -1,0 +1,50 @@
+test(async () => {
+  const css = (s, k, pseudo) => getComputedStyle(doc.querySelector(s), pseudo)[k], seen = s => !!doc.querySelector(s)?.getClientRects().length;
+  const order = () => [...tree.querySelectorAll('[data-n]')].map(b => b.dataset.n).join(' ');
+  const app = o => outside('app.json ' + JSON.stringify(o)), looks = o => outside('appearance.json ' + JSON.stringify(o));
+  const head = s => doc.querySelector(`[data-heading="${s}"]`), text = s => doc.innerText.includes(s);
+
+  // Nothing set.
+  await go('Note.md'); await until('starts', () => shows('Note.md', 'four'));
+  await until('default size and font', () => css('p', 'fontSize') === '16px' && css('p', 'fontFamily').includes('system-ui') && css('code', 'fontFamily').includes('ui-monospace'));
+  await until('default title, properties and width', () => seen('.inline-title') && seen('.metadata-container') && doc.getBoundingClientRect().width < 900);
+  await until('default line breaks, guide and tabs', () => !!doc.querySelector('.el-p br') && css('li>ul', 'content', '::before') === '""' && css('pre', 'tabSize') === '4');
+  await until('default order', () => order() === 'a.md b.md c.md Note.md');
+
+  // Folding.
+  click(head('B').firstChild);
+  await until('folds a section up to the next heading of its level', () => !text('two') && !text('three') && text('one') && text('four') && text('foot'));
+  toc.forEach(h => h.text === 'C' && jump(h.id, 0, seq));
+  await until('going to a folded heading opens it', () => text('three') && text('two'));
+  click(head('A').firstChild); click(head('D').firstChild); await until('folds all', () => !text('one') && !text('three') && !text('four') && text('foot'));
+  $('f').value = 'three'; find(true); await until('find opens it too', () => text('three') && !text('four')); closeFind();
+  await go('a.md'); cmd('back'); await until('a fold is remembered', () => shows('Note.md', 'one') && !text('four')); click(head('D').firstChild);
+  click(doc.querySelector('li>.collapse-indicator')); await until('folds a list', () => !seen('li li') && seen('li'));
+
+  // Everything changed while the app runs.
+  app({propertiesInDocument: 'hidden', showInlineTitle: false, readableLineLength: false, strictLineBreaks: true, showIndentGuide: false, rightToLeft: true, tabSize: 8, foldHeading: false, foldIndent: false, showUnsupportedFiles: true, userIgnoreFilters: ['a']});
+  await until('hides title and properties', () => shows('Note.md', 'four') && !seen('.inline-title') && !seen('.metadata-container'));
+  await until('full width, strict breaks', () => !doc.querySelector('.el-p br') && getComputedStyle(doc).maxWidth === 'none');
+  await until('no guide, wide tabs, right to left', () => css('li>ul', 'content', '::before') === 'none' && css('pre', 'tabSize') === '8' && css('p', 'direction') === 'rtl' && css('pre', 'direction') === 'ltr');
+  await until('list indent follows the tab size', () => Math.abs(parseFloat(css('ul', 'paddingRight')) - 16 * .425 * 8) < .1);
+  await until('no folding', () => !seen('.collapse-indicator') && seen('li li'));
+  await until('lists other files', () => order() === 'a.md b.md c.md Note.md x.docx');
+  click(tree.querySelector('[data-n="x.docx"]'));
+  q.value = 'word'; search(); await until('leaves out excluded files', () => hits.querySelectorAll('.mv-hit').length === 2 && !hits.querySelector('[data-n="a.md"]')); q.value = ''; search();
+
+  // Sort order, as Obsidian saves it.
+  const sort = o => outside('workspace.json ' + JSON.stringify({left: {children: [{state: {type: 'file-explorer', state: {sortOrder: o}}}]}}));
+  app({}); await until('back to the defaults', () => seen('.inline-title') && seen('.metadata-container') && css('p', 'direction') === 'ltr' && !tree.querySelector('.mv-other'));
+  sort('alphabeticalReverse'); await until('name, reversed', () => order() === 'Note.md c.md b.md a.md');
+  sort('byModifiedTime'); await until('newest first', () => order() === 'Note.md b.md c.md a.md');
+  sort('byModifiedTimeReverse'); await until('oldest first', () => order() === 'a.md c.md b.md Note.md');
+
+  // Fonts: a theme may suggest some, the user's own win.
+  outside('themes/T/theme.css body{--font-text-theme:"Theme Font";--font-monospace-theme:"Theme Mono";--font-interface-theme:"Theme UI"}');
+  looks({cssTheme: 'T', baseFontSize: 99});
+  const first = f => f.replaceAll('"', '').split(', ').find(x => x !== '??');
+  await until('theme fonts', () => first(css('p', 'fontFamily')) === 'Theme Font' && first(css('code', 'fontFamily')) === 'Theme Mono' && first(getComputedStyle(tree).fontFamily) === 'Theme UI');
+  await until('size stays within limits', () => css('p', 'fontSize') === '30px');
+  looks({cssTheme: 'T', textFontFamily: 'Mine,Other', monospaceFontFamily: 'My Mono', interfaceFontFamily: 'My UI', baseFontSize: 14});
+  await until('own fonts', () => first(css('p', 'fontFamily')) === 'Mine' && first(css('code', 'fontFamily')) === 'My Mono' && first(getComputedStyle(tree).fontFamily) === 'My UI' && css('p', 'fontSize') === '14px');
+});

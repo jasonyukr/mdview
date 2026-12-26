@@ -22,7 +22,14 @@ const sideOn = () => tab?.space.loose ? tab.side : ui.side;
 let saveT;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => ipc('ui', '', ui), 300); };
 const dark = matchMedia('(prefers-color-scheme: dark)');
-const size = () => ui.fs || ob.baseFontSize || 15.5;
+// Defaults here and in style.css are what a note gets when Obsidian was never used.
+const size = () => ui.fs || Math.min(30, Math.max(10, +ob.baseFontSize || 16));
+/** The classes Obsidian gives a note for the settings that affect reading. */
+const reading = () => {
+  const v = ob.view || {};
+  return [v.readableLineLength && 'is-readable-line-width', v.rightToLeft && 'rtl', v.showIndentGuide && 'show-indentation-guide', v.showProperties && 'show-properties',
+    v.foldHeading && 'allow-fold-headings', v.foldIndent && 'allow-fold-lists'].filter(Boolean);
+};
 const obBase = () => ({obsidian: 'dark', moonstone: 'light'})[ob.theme] || (dark.matches ? 'dark' : 'light');
 const base = () => ui.theme || obBase();
 // Snippets come after the app's own styles; one element each, so a broken file cannot spoil the next.
@@ -45,6 +52,7 @@ function look() {
   const set = (k, v) => v ? root.style.setProperty(k, v) : root.style.removeProperty(k);
   const hsl = toHsl(ob.accentColor); ['h', 's', 'l'].forEach((k, i) => set('--accent-' + k, hsl && hsl[i]));
   document.body.classList.add(root.classList.contains('mac') ? 'mod-macos' : 'mod-linux');
+  set('--mv-tab', ob.view?.tabSize); document.body.classList.toggle('readable', !!ob.view?.readableLineLength);
   set('--fs', size() + 'px'); set('--accent', ob.accentColor);
   set('--text-font', quote(ob.textFontFamily)); set('--mono-font', quote(ob.monospaceFontFamily)); set('--ui-font', quote(ob.interfaceFontFamily));
   document.body.classList.toggle('themed', !!ob.themed);
@@ -54,10 +62,20 @@ function look() {
 dark.addEventListener('change', () => { look(); recolour(); });
 
 // ---------- vault & tree
-let top_;
+let top_, byOrder;
+/** The order chosen in Obsidian's file explorer. Folders always go by name. */
+function order(s) {
+  const o = s.look.view?.sortOrder || '', name = (a, b) => sorter.compare(title(a), title(b));
+  if (o === 'alphabeticalReverse') return (a, b) => name(b, a);
+  if (!s.times.length) return name;
+  const t = new Map(listed(s).map((p, i) => [p, s.times[i]])), way = o.endsWith('Reverse') ? -1 : 1;
+  return (a, b) => way * (t.get(b) - t.get(a)) || name(a, b);
+}
+const listed = s => [...s.notes, ...Object.keys(s.media), ...s.others];
 function buildTree() {
+  byOrder = order(tab.space);
   top_ = {dirs: new Map(), files: []};
-  for (const p of [...tab.space.notes, ...Object.keys(tab.space.media)]) {
+  for (const p of listed(tab.space)) {
     const parts = p.split('/'); let n = top_;
     for (let i = 0; i < parts.length - 1; i++) {
       if (!n.dirs.has(parts[i])) n.dirs.set(parts[i], {dirs: new Map(), files: []});
@@ -82,9 +100,9 @@ function level(node, prefix, d) {
     b._toggle(opened().includes(path));
     f.append(b, box);
   }
-  for (const p of node.files.sort((a, b) => sorter.compare(title(a), title(b)))) {
+  for (const p of node.files.sort(byOrder)) {
     const b = el('button', 'mv-row' + (cur && p === cur.path ? ' on' : ''), title(p));
-    b.style.setProperty('--d', d); b.dataset.n = p; f.append(b);
+    b.style.setProperty('--d', d); b.dataset.n = p; if (!has(tab.space, p)) b.classList.add('mv-other'); f.append(b);
   }
   return f;
 }
@@ -117,10 +135,10 @@ async function show(path, {anchor, y = 0, keep} = {}) {
   if (keep) y = sc.scrollTop;
   cur = d; toc = d.toc;
   doc.className = 'markdown-preview-view markdown-rendered ' + d.classes.join(' ');
-  if (tab.space.readable) doc.classList.add('is-readable-line-width');
+  doc.classList.add(...reading());
   const sizer = el('div', 'markdown-preview-sizer markdown-preview-section');
   sizer.innerHTML = d.html; doc.replaceChildren(sizer);
-  prepare(doc, d); drawIcons();
+  prepare(doc, d); folded = foldsOf(); hiding = false; fold(); drawIcons();
   $('words').textContent = d.words.toLocaleString() + ' words';
   ui.last[tab.space.root] = d.path;
   frame(keep);
@@ -163,6 +181,39 @@ async function settle(y, n) {
   if (sc.scrollTop === from && from < y) sc.scrollTop = y;
   requestAnimationFrame(() => { if (n === seq) sc.style.overflowAnchor = ''; });
 }
+// ---------- folding headings and lists
+const folds = new Map(); // note -> ids of its folded headings, while the app runs
+let folded = new Set(), hiding = false;
+const foldsOf = () => { const k = tab.space.root + '/' + cur.path; if (!folds.has(k)) folds.set(k, new Set()); return folds.get(k); };
+const headOf = w => /^el-h[1-6]$/.test(w.classList[0]) && /^H[1-6]$/.test(w.firstElementChild?.tagName) ? w.firstElementChild : null;
+/** Hides everything below each folded heading, up to the next one of its level. */
+function fold() {
+  if (!folded.size && !hiding) return;
+  const on = ob.view?.foldHeading; let level = 0; hiding = false;
+  for (const w of doc.firstChild.children) {
+    const h = headOf(w), n = h ? +h.tagName[1] : 0;
+    if ((n && n <= level) || w.querySelector(':scope>.footnotes')) level = 0;
+    w.classList.toggle('mv-folded', level > 0); hiding ||= level > 0;
+    if (!n) continue;
+    const c = !!on && folded.has(h.id); h.classList.toggle('is-collapsed', c);
+    if (c && !level) level = n;
+  }
+}
+/** Opens whatever hides `e`. */
+function unfold(e) {
+  for (let l = e?.closest('li.is-collapsed'); l; l = l.parentElement.closest('li.is-collapsed')) l.classList.remove('is-collapsed');
+  const w = e?.closest('.mv-folded'); if (!w) return;
+  let level = +headOf(w)?.tagName[1] || 7;
+  for (let p = w.previousElementSibling; p && level > 1; p = p.previousElementSibling) {
+    const h = headOf(p); if (h && +h.tagName[1] < level) { level = +h.tagName[1]; folded.delete(h.id); }
+  }
+  fold();
+}
+const arrow = kind => {
+  const e = el('span', kind + '-collapse-indicator collapse-indicator collapse-icon');
+  e.innerHTML = '<svg class="svg-icon right-triangle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8L12 17L21 8"/></svg>';
+  return e;
+};
 // ---------- callout icons
 const icons = new Map();
 const icon = n => { if (!icons.has(n)) icons.set(n, fetch('/api/icon?n=' + E(n)).then(r => r.ok ? r.text() : '')); return icons.get(n); };
@@ -186,7 +237,7 @@ async function rest(d, n) {
     const html = await (await fetch(`/api/chunk?doc=${d.doc}&i=${i}`)).text();
     if (n !== seq) return;
     const t = document.createElement('template'); t.innerHTML = html;
-    prepare(t.content, d); doc.firstChild.append(t.content); drawIcons();
+    prepare(t.content, d); doc.firstChild.append(t.content); fold(); drawIcons();
     await new Promise(r => setTimeout(r));
   }
   spy();
@@ -197,7 +248,7 @@ async function jump(anchor, y, n) {
     let e = document.getElementById(anchor);
     if (!e) { await loading; if (n !== seq) return; e = document.getElementById(anchor); }
     for (let p = e; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
-    e?.scrollIntoView({block: 'start'});
+    unfold(e); e?.scrollIntoView({block: 'start'});
   } else if (sc.scrollTop < y - 1) { await loading; if (n === seq) sc.scrollTop = y; }
 }
 const seen = new IntersectionObserver(es => {
@@ -234,6 +285,8 @@ function prepare(scope, d) {
     p.append(el('button', 'mv-copy copy-code-button', 'Copy'));
   }
   for (const l of scope.querySelectorAll('.task-list-item')) l.parentElement.classList.add('contains-task-list');
+  for (const h of scope.querySelectorAll('[data-heading]')) h.prepend(arrow('heading'));
+  for (const l of new Set([...scope.querySelectorAll('li>ul,li>ol')].map(x => x.parentElement))) l.prepend(arrow('list'));
   for (const c of scope.querySelectorAll('details.callout:not([open])')) c.classList.add('is-collapsed');
   const props = scope.querySelector('details.mv-props');
   if (props) { props.open = ui.props; props.addEventListener('toggle', () => { ui.props = props.open; save(); }); }
@@ -261,7 +314,7 @@ function nav() { $('back').disabled = !tab || tab.at <= 0; $('fwd').disabled = !
 
 // ---------- tabs
 const newTabKey = e => e.button === 1 || (root.classList.contains('mac') ? e.metaKey : e.ctrlKey);
-const follow = (e, path, anchor) => newTabKey(e) ? newTab(tab.space, path, anchor) : go(path, anchor);
+const follow = (e, path, anchor) => tab.space.others.includes(path) ? ipc('file', path) : newTabKey(e) ? newTab(tab.space, path, anchor) : go(path, anchor);
 async function loadSpace(id) {
   if (!spaces.has(id)) { const s = await get('/api/space?v=' + id); spaces.set(id, Object.assign(s, s.files)); }
   return spaces.get(id);
@@ -287,7 +340,6 @@ function activate(t) {
 function useSpace() {
   const s = tab.space;
   $('vault').textContent = nfc(s.name);
-  document.body.classList.toggle('readable', s.readable);
   q.value = ''; search(); restyle(s.look); setNotes(s); buildTree(); drawTags();
 }
 function closeTab(t) {
@@ -362,10 +414,12 @@ function spy() {
   spying = 0;
   if (!toc.length || !ui.aside) return;
   // Binary search: headings are in document order.
-  let lo = 0, hi = toc.length - 1, best = 0; const line = sc.getBoundingClientRect().top + 60;
+  // Those inside a folded part have no position.
+  const all = toc.map((h, i) => i), seen = hiding ? all.filter(i => !document.getElementById(toc[i].id)?.closest('.mv-folded')) : all;
+  let lo = 0, hi = seen.length - 1, best = 0; const line = sc.getBoundingClientRect().top + 60;
   while (lo <= hi) {
-    const m = (lo + hi) >> 1, e = document.getElementById(toc[m].id);
-    if (e && e.getBoundingClientRect().top <= line) { best = m; lo = m + 1; } else hi = m - 1;
+    const m = (lo + hi) >> 1, e = document.getElementById(toc[seen[m]].id);
+    if (e && e.getBoundingClientRect().top <= line) { best = seen[m]; lo = m + 1; } else hi = m - 1;
   }
   const rows = $('toc').children, b = rows[best + 1];
   if (!b || b.classList.contains('on')) return;
@@ -392,6 +446,13 @@ doc.addEventListener('click', e => {
     const s = getSelection(), r = document.createRange(); r.selectNodeContents(c.previousSibling);
     s.removeAllRanges(); s.addRange(r); document.execCommand('copy'); s.removeAllRanges();
     c.textContent = 'Copied'; setTimeout(() => c.textContent = 'Copy', 1200); return;
+  }
+  const f = e.target.closest('.collapse-indicator');
+  if (f) {
+    const h = f.parentElement;
+    if (h.tagName === 'LI') h.classList.toggle('is-collapsed');
+    else { if (!folded.delete(h.id)) folded.add(h.id); hiding = true; fold(); }
+    return spy();
   }
   const a = e.target.closest('a');
   if (a) {
@@ -432,7 +493,7 @@ document.addEventListener('mouseover', e => {
 async function showPeek(a) {
   const t = tab, d = a.dataset; if (t.space.media[d.n]) return unpeek();
   const r = await fetch(api('preview', '&p=' + E(d.n) + (d.a ? '&a=' + E(d.a) : ''))); if (!r.ok || peekOn !== a || t !== tab) return;
-  const box = el('div', 'markdown-preview-view markdown-rendered'); box.innerHTML = await r.text();
+  const box = el('div', ['markdown-preview-view markdown-rendered', ...reading()].join(' ')); box.innerHTML = await r.text();
   if (peekOn !== a) return;
   // Ids stay unique to the note itself.
   box.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
@@ -525,6 +586,7 @@ function focusHit(scroll) {
   if (canPaint) { const h = new Highlight(r); h.priority = 1; CSS.highlights.set('cur', h); }
   else if (scroll) { getSelection().removeAllRanges(); getSelection().addRange(r); }
   if (!scroll) return;
+  unfold(r.startContainer.parentElement);
   for (let p = r.startContainer.parentElement; p && p !== doc; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
   const box = sc.getBoundingClientRect(); let b = r.getBoundingClientRect();
   if (!b.height) { r.startContainer.parentElement.scrollIntoView({block: 'center'}); b = r.getBoundingClientRect(); }
@@ -554,7 +616,7 @@ function score(n, words) {
 function suggest() {
   const words = nfc($('p').value).toLowerCase().split(/\s+/).filter(Boolean);
   const recent = [...new Set(tab.hist.map(h => h.path).reverse())].slice(1);
-  const r = words.length ? index.map(n => [score(n, words), n.path]).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0]).slice(0, 40).map(x => x[1])
+  const r = words.length ? index.map(n => [score(n, words), n.path, n.low]).filter(x => x[0] >= 0).sort((a, b) => a[2] - b[2] || b[0] - a[0]).slice(0, 40).map(x => x[1])
     : [...recent, ...tab.space.notes.filter(n => !recent.includes(n))].slice(0, 40);
   pi = 0;
   $('plist').replaceChildren(...(r.length ? r.map((p, i) => {
@@ -640,14 +702,25 @@ function blank(msg, body) {
   cur = null; toc = []; const d = el('div', 'mv-empty'); d.append(el('h2', '', msg), ...(body || []));
   doc.replaceChildren(d); $('toc').replaceChildren(); $('back-links').replaceChildren(); $('crumb').textContent = ''; $('words').textContent = '';
 }
-function setNotes(s) { index = [...s.notes, ...Object.keys(s.media).filter(p => s.media[p] === 'pdf')].map(path => ({path, t: title(path).toLowerCase(), p: nfc(path).toLowerCase()})); }
+// Excluded files come last, as in Obsidian.
+function setNotes(s) { const low = new Set(s.excluded); index = [...s.notes, ...Object.keys(s.media).filter(p => s.media[p] === 'pdf')].map(path => ({path, t: title(path).toLowerCase(), p: nfc(path).toLowerCase(), low: low.has(path)})); }
 
 window.app = {
   cmd,
   async restyle() {
     // A loose note borrows another vault's look, so every open space may be affected.
-    for (const s of spaces.values()) s.look = await get('/api/look?v=' + s.id).catch(() => s.look);
-    if (tab) restyle(tab.space.look);
+    const other = new Set();
+    for (const s of spaces.values()) {
+      const old = JSON.stringify(s.look.view);
+      s.look = await get('/api/look?v=' + s.id).catch(() => s.look);
+      if (JSON.stringify(s.look.view) === old) continue;
+      other.add(s); Object.assign(s, await get('/api/files?v=' + s.id).catch(() => ({})));
+    }
+    if (!tab) return;
+    restyle(tab.space.look);
+    if (!other.has(tab.space)) return;
+    setNotes(tab.space); buildTree(); drawTags(); if (q.value.trim()) search();
+    if (cur && !doc.classList.contains('mv-file')) show(cur.path, {keep: true});
   },
   linksReady(id) { if (tab?.space.id !== id) return; drawTags(); if (cur) links(); },
   async changed(id, files, list) {

@@ -12,8 +12,77 @@ use std::sync::{LazyLock, Mutex, mpsc};
 use std::time::SystemTime;
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Stamp(pub SystemTime, pub u64);
+pub struct Stamp {
+    pub modified: SystemTime,
+    pub created: SystemTime,
+    pub len: u64,
+}
 
+impl Stamp {
+    fn of(m: &std::fs::Metadata) -> Option<Stamp> {
+        let modified = m.modified().ok()?;
+        // Not every file system records when a file was created.
+        Some(Stamp { modified, created: m.created().unwrap_or(modified), len: m.len() })
+    }
+}
+
+/// What Obsidian's settings say about reading, with Obsidian's defaults for whatever is not set.
+#[derive(Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prefs {
+    pub strict_line_breaks: bool,
+    pub readable_line_length: bool,
+    pub show_inline_title: bool,
+    pub show_properties: bool,
+    pub show_indent_guide: bool,
+    pub right_to_left: bool,
+    pub tab_size: u64,
+    pub fold_heading: bool,
+    pub fold_indent: bool,
+    pub show_unsupported_files: bool,
+    pub user_ignore_filters: Vec<String>,
+    /// The file explorer's order, such as `alphabetical` or `byModifiedTimeReverse`.
+    pub sort_order: String,
+}
+
+impl Prefs {
+    /// Reads the settings of the vault at `root`, which need not be one.
+    pub fn read(root: &Path) -> Prefs {
+        let json = |f: &str| -> serde_json::Value {
+            std::fs::read(root.join(".obsidian").join(f)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        };
+        let app = json("app.json");
+        let flag = |k: &str, d: bool| app[k].as_bool().unwrap_or(d);
+        let filters = app["userIgnoreFilters"].as_array().into_iter().flatten().filter_map(|f| f.as_str());
+        Prefs {
+            strict_line_breaks: flag("strictLineBreaks", false),
+            readable_line_length: flag("readableLineLength", true),
+            show_inline_title: flag("showInlineTitle", true),
+            // "source" only concerns the editor.
+            show_properties: app["propertiesInDocument"] != "hidden",
+            show_indent_guide: flag("showIndentGuide", true),
+            right_to_left: flag("rightToLeft", false),
+            tab_size: app["tabSize"].as_u64().unwrap_or(4).clamp(1, 16),
+            fold_heading: flag("foldHeading", true),
+            fold_indent: flag("foldIndent", true),
+            show_unsupported_files: flag("showUnsupportedFiles", false),
+            user_ignore_filters: filters.map(|f| f.trim().to_owned()).filter(|f| !f.is_empty()).collect(),
+            sort_order: explorer_order(&json("workspace.json")).unwrap_or("alphabetical").to_owned(),
+        }
+    }
+}
+
+/// The order is part of the file explorer's pane, somewhere in the saved window layout.
+fn explorer_order(v: &serde_json::Value) -> Option<&str> {
+    match v {
+        serde_json::Value::Object(o) if v["type"] == "file-explorer" => o.get("state")?["sortOrder"].as_str(),
+        serde_json::Value::Object(o) => o.values().find_map(explorer_order),
+        serde_json::Value::Array(a) => a.iter().find_map(explorer_order),
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
 pub struct Vault {
     /// Set by the app; part of file URLs, since several vaults can be open.
     pub id: u64,
@@ -28,9 +97,7 @@ pub struct Vault {
     stamps: Vec<Stamp>,
     by_path: HashMap<String, u32>,
     by_name: HashMap<String, Vec<u32>>,
-    pub strict_breaks: bool,
-    pub readable_width: bool,
-    pub inline_title: bool,
+    pub prefs: Prefs,
 }
 
 #[derive(Serialize)]
@@ -185,8 +252,8 @@ impl Vault {
                     let stamp = e
                         .metadata()
                         .ok()
-                        .and_then(|m| Some(Stamp(m.modified().ok()?, m.len())))
-                        .unwrap_or(Stamp(SystemTime::UNIX_EPOCH, 0));
+                        .and_then(|m| Stamp::of(&m))
+                        .unwrap_or(Stamp { modified: SystemTime::UNIX_EPOCH, created: SystemTime::UNIX_EPOCH, len: 0 });
                     let _ = tx.send((rel.to_owned(), stamp));
                 }
                 WalkState::Continue
@@ -204,7 +271,7 @@ impl Vault {
         static SRC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<(?:img|video|audio|source)\b[^>]*?\ssrc\s*=\s*["']([^"']+)"#).unwrap());
         let stamp = |rel: &str| {
             let m = std::fs::metadata(root.join(rel)).ok().filter(|m| m.is_file())?;
-            Some(Stamp(m.modified().ok()?, m.len()))
+            Stamp::of(&m)
         };
         let mut found: HashMap<String, Stamp> = HashMap::new();
         let dir = note.rsplit_once('/').map_or("", |x| x.0);
@@ -270,11 +337,6 @@ impl Vault {
             by_name.entry(key.rsplit('/').next().unwrap().to_owned()).or_default().push(i as u32);
             by_path.insert(key, i as u32);
         }
-        let cfg: serde_json::Value = std::fs::read(settings.join(".obsidian/app.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        let flag = |k: &str, d: bool| cfg.get(k).and_then(|v| v.as_bool()).unwrap_or(d);
         Vault {
             id: 0,
             name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -285,9 +347,7 @@ impl Vault {
             by_path,
             by_name,
             files,
-            strict_breaks: flag("strictLineBreaks", false),
-            readable_width: flag("readableLineLength", true),
-            inline_title: flag("showInlineTitle", true),
+            prefs: Prefs::read(settings),
         }
     }
 
@@ -297,6 +357,29 @@ impl Vault {
 
     pub fn attachments(&self) -> impl Iterator<Item = (&String, &'static str)> {
         self.files.iter().filter_map(|f| Some((f, media(f)?)))
+    }
+
+    /// Files neither the app nor Obsidian can show, listed only when Obsidian lists them too.
+    pub fn others(&self) -> impl Iterator<Item = &String> {
+        self.files.iter().filter(|f| self.prefs.show_unsupported_files && !is_note(f) && media(f).is_none())
+    }
+
+    pub fn stamp(&self, rel: &str) -> Option<Stamp> {
+        self.exact(rel).map(|i| self.stamps[i as usize])
+    }
+
+    /// Tells which files Obsidian's "Excluded files" leaves out of search and tags. An entry is the
+    /// start of a path, or a regular expression between slashes.
+    pub fn excluded(&self) -> impl Fn(&str) -> bool + Sync {
+        let one = |f: &String| {
+            let re = match f.strip_prefix('/').and_then(|f| f.strip_suffix('/')).filter(|f| !f.is_empty()) {
+                Some(re) => re.to_owned(),
+                None => format!("^{}", regex::escape(&fold(f))),
+            };
+            RegexBuilder::new(&re).case_insensitive(true).build().ok()
+        };
+        let all: Vec<Regex> = self.prefs.user_ignore_filters.iter().filter_map(one).collect();
+        move |path| !all.is_empty() && all.iter().any(|r| r.is_match(&fold(path)))
     }
 
     /// Only indexed files can be reached; this is what keeps `..` and absolute paths out.
@@ -414,9 +497,10 @@ impl Vault {
 
     /// Every tag with the number of notes using it, from the last `backlinks` run. Spellings that
     /// differ only in case are one tag.
-    pub fn tag_counts(cache: &LinkCache) -> Vec<(String, usize)> {
+    pub fn tag_counts(&self, cache: &LinkCache) -> Vec<(String, usize)> {
         let mut map: HashMap<String, (String, usize)> = HashMap::new();
-        for (_, scan) in cache.lock().unwrap().values() {
+        let excluded = self.excluded();
+        for (_, (_, scan)) in cache.lock().unwrap().iter().filter(|(f, _)| !excluded(f)) {
             let mut own: Vec<_> = scan.tags.iter().map(|t| (fold(t), t)).collect();
             own.dedup_by(|a, b| a.0 == b.0);
             for (k, t) in own {
@@ -444,10 +528,11 @@ impl Vault {
         let words: Vec<&str> = terms.iter().filter_map(|(not, t)| if let (false, Term::Text(w)) = (not, t) { Some(w.as_str()) } else { None }).collect();
         let any = (!words.is_empty()).then(|| build(&words.iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join("|")));
         let by_tag = terms.iter().any(|(_, t)| matches!(t, Term::Tag(_)));
+        let excluded = self.excluded();
         let mut hits: Vec<(bool, Hit)> = self
             .files
             .par_iter()
-            .filter(|f| is_note(f) || media(f).is_some())
+            .filter(|f| (is_note(f) || media(f).is_some()) && !excluded(f))
             .filter_map(|f| {
                 if current.load(Ordering::Relaxed) != ticket {
                     return None;

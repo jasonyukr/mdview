@@ -18,7 +18,9 @@ fn vault(files: &[(&str, &str)]) -> (Tmp, Vault) {
         std::fs::write(p, s).unwrap();
     }
     std::fs::create_dir_all(d.join(".obsidian")).unwrap();
-    std::fs::write(d.join(".obsidian/app.json"), r#"{"showInlineTitle":false}"#).unwrap();
+    if !d.join(".obsidian/app.json").exists() {
+        std::fs::write(d.join(".obsidian/app.json"), r#"{"showInlineTitle":false}"#).unwrap();
+    }
     let v = Vault::open(&d);
     (Tmp(d), v)
 }
@@ -298,7 +300,7 @@ fn search_operators() {
     assert_eq!(find("apple path:"), find("apple"));
     let cache = LinkCache::default();
     v.backlinks(&cache);
-    let t: Vec<_> = Vault::tag_counts(&cache);
+    let t: Vec<_> = v.tag_counts(&cache);
     let t: Vec<_> = t.iter().map(|t| (t.0.as_str(), t.1)).collect();
     assert_eq!(t, [("draft", 1), ("Project", 2), ("project/big", 1), ("한글/태그", 1)]);
 }
@@ -335,4 +337,53 @@ fn community_theme() {
     assert_eq!(mdview::vault::appearance(&t.0)["themed"], false);
     set(r#"{"cssTheme":"../../x"}"#);
     assert_eq!(mdview::vault::appearance(&t.0)["themed"], false);
+}
+
+#[test]
+fn settings_default_like_obsidian() {
+    let (t, _) = vault(&[("a.md", "x")]);
+    std::fs::remove_dir_all(t.0.join(".obsidian")).unwrap();
+    let p = mdview::vault::Prefs::read(&t.0);
+    assert_eq!(p, Vault::open(&t.0).prefs);
+    assert!(p.readable_line_length && p.show_inline_title && p.show_properties && p.show_indent_guide && p.fold_heading && p.fold_indent);
+    assert!(!p.strict_line_breaks && !p.right_to_left && !p.show_unsupported_files && p.user_ignore_filters.is_empty());
+    assert_eq!((p.tab_size, p.sort_order.as_str()), (4, "alphabetical"));
+    // Broken or odd files must not get in the way either.
+    for bad in ["not json", "[]", r#"{"tabSize":"x","readableLineLength":3,"userIgnoreFilters":null}"#] {
+        for f in ["app.json", "workspace.json", "appearance.json"] {
+            std::fs::create_dir_all(t.0.join(".obsidian")).unwrap();
+            std::fs::write(t.0.join(".obsidian").join(f), bad).unwrap();
+        }
+        assert_eq!(mdview::vault::Prefs::read(&t.0), p);
+        assert_eq!(mdview::vault::appearance(&t.0)["themed"], false);
+    }
+}
+
+#[test]
+fn settings_are_read() {
+    let (_t, v) = vault(&[
+        (".obsidian/app.json", r#"{"propertiesInDocument":"hidden","showIndentGuide":false,"rightToLeft":true,"tabSize":2,"foldHeading":false,"foldIndent":false,"showUnsupportedFiles":true}"#),
+        (".obsidian/workspace.json", r#"{"main":{"type":"split"},"left":{"children":[{"type":"leaf","state":{"type":"file-explorer","state":{"sortOrder":"byCreatedTime"}}}]}}"#),
+        ("a.md", "x"), ("b.pdf", ""), ("c.docx", ""),
+    ]);
+    let p = &v.prefs;
+    assert!(!p.show_properties && !p.show_indent_guide && p.right_to_left && !p.fold_heading && !p.fold_indent);
+    assert_eq!((p.tab_size, p.sort_order.as_str()), (2, "byCreatedTime"));
+    assert_eq!(v.others().collect::<Vec<_>>(), ["c.docx"]);
+}
+
+#[test]
+fn excluded_files() {
+    let (_t, v) = vault(&[
+        (".obsidian/app.json", r#"{"userIgnoreFilters":["Old/","/dra.t\\.md$/","/(broken/"]}"#),
+        ("old/a.md", "word #gone [[keep]]"), ("x/DRAFT.md", "word #gone"), ("keep.md", "word #kept"), ("x/old/b.md", "word"),
+    ]);
+    let hits = v.search("word", &0.into(), 0);
+    let mut names: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["keep.md", "x/old/b.md"]);
+    let cache = Default::default();
+    // As in Obsidian, backlinks still count.
+    assert_eq!(v.backlinks(&cache)["keep.md"], ["old/a.md"]);
+    assert_eq!(v.tag_counts(&cache), [("kept".to_owned(), 1)]);
 }

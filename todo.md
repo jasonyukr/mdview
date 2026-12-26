@@ -40,6 +40,7 @@ In priority order. macOS comes first, and CSS support must not regress.
 - [x] **Raw HTML blocks** get an `.el-*` wrapper when they close every tag they open
 - [x] **Mermaid diagrams**, loaded only for notes that have one
 - [x] **Community themes** (checked with Minimal and Adwaita; the latter only styles Linux)
+- [x] **Obsidian's reading settings**: all of those that affect how notes look or are listed, updated live
 
 ## 4. Linux
 

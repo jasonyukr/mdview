@@ -1,7 +1,7 @@
 mod platform;
 
 use mdview::render::{self, Doc, stem};
-use mdview::vault::{LinkCache, Vault, appearance, is_note, read_text, root_for};
+use mdview::vault::{Prefs, LinkCache, Vault, appearance, is_note, read_text, root_for};
 #[cfg(target_os = "macos")]
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -196,14 +196,40 @@ impl App {
     fn refresh(&self, space: &Space) {
         let old = space.vault();
         let new = Arc::new(old.reopen());
-        let files = old.files != new.files;
         let changed = new.changed_since(&old);
-        if space.closed() || (!files && changed.is_empty()) {
+        // An edit moves a note in a sidebar that is sorted by time.
+        let files = old.files != new.files || (!changed.is_empty() && new.prefs.sort_order.starts_with("byModified"));
+        let prefs = old.prefs != new.prefs;
+        if space.closed() || (!files && !prefs && changed.is_empty()) {
             return;
         }
         *space.vault.lock().unwrap() = Some(new.clone());
+        if prefs {
+            self.send(Msg::Js("app.restyle()".into()));
+        }
         self.send(Msg::Js(format!("app.changed({},{},{files})", space.id, json!(changed))));
         self.link_index(space, &new);
+    }
+
+    /// Read Obsidian's settings again. Loose notes borrow another vault's, so this covers all spaces.
+    fn settings(&self) {
+        let mut any = false;
+        for space in self.spaces.lock().unwrap().clone() {
+            let mut v = space.vault.lock().unwrap();
+            if let Some(old) = &*v {
+                let prefs = Prefs::read(&old.settings);
+                if prefs != old.prefs {
+                    let mut new = (**old).clone();
+                    new.prefs = prefs;
+                    *v = Some(Arc::new(new));
+                    any = true;
+                }
+            }
+        }
+        // Obsidian saves its window layout all the time; mostly nothing that matters here changed.
+        if any {
+            self.send(Msg::Js("app.restyle()".into()));
+        }
     }
 
     fn watch(self: &Arc<Self>, space: &Arc<Space>, v: &Vault) {
@@ -219,11 +245,17 @@ impl App {
                     return;
                 }
                 let config = base.join(".obsidian");
-                let style = |p: &PathBuf| p.starts_with(&config) && (p.starts_with(config.join("snippets")) || p.starts_with(config.join("themes")) || p.ends_with("appearance.json"));
-                if e.paths.iter().any(style) {
-                    let _ = tx.send(true);
-                } else if !e.paths.iter().all(hidden) {
-                    let _ = tx.send(false);
+                let kind = |p: &PathBuf| {
+                    if ["app.json", "workspace.json"].iter().any(|f| *p == config.join(f)) {
+                        Some(Change::Settings)
+                    } else if p.starts_with(config.join("snippets")) || p.starts_with(config.join("themes")) || *p == config.join("appearance.json") {
+                        Some(Change::Style)
+                    } else {
+                        (!hidden(p)).then_some(Change::Files)
+                    }
+                };
+                for k in e.paths.iter().filter_map(kind) {
+                    let _ = tx.send(k);
                 }
             }
         }) else {
@@ -244,15 +276,19 @@ impl App {
         // Ends when the watcher (and its sender) is dropped.
         std::thread::spawn(move || {
             while let Ok(first) = rx.recv() {
-                let (mut style, mut notes) = (first, !first);
-                while let Ok(s) = rx.recv_timeout(Duration::from_millis(150)) {
-                    style |= s;
-                    notes |= !s;
+                let mut all = vec![first];
+                while let Ok(k) = rx.recv_timeout(Duration::from_millis(150)) {
+                    if !all.contains(&k) {
+                        all.push(k);
+                    }
                 }
-                if style {
+                if all.contains(&Change::Settings) {
+                    app.settings();
+                }
+                if all.contains(&Change::Style) {
                     app.send(Msg::Js("app.restyle()".into()));
                 }
-                if notes && !space.closed() {
+                if all.contains(&Change::Files) && !space.closed() {
                     app.refresh(&space);
                 }
             }
@@ -355,10 +391,10 @@ impl App {
         let v = space.vault();
         match path {
             "/api/space" => ok_json(json!({
-                "id": space.id, "name": v.name, "root": v.root, "readable": v.readable_width, "loose": space.loose,
-                "files": listing(&v), "look": appearance(&v.settings),
+                "id": space.id, "name": v.name, "root": v.root, "loose": space.loose,
+                "files": listing(&v), "look": look(&v),
             })),
-            "/api/look" => ok_json(appearance(&v.settings)),
+            "/api/look" => ok_json(look(&v)),
             "/api/files" => ok_json(listing(&v)),
             "/api/note" => {
                 let Some(rel) = v.get(arg("p")).filter(|p| is_note(p)) else { return gone() };
@@ -378,7 +414,7 @@ impl App {
                 }))
             }
             "/api/backlinks" => ok_json(json!(space.backlinks.lock().unwrap().get(arg("p")).cloned().unwrap_or_default())),
-            "/api/tags" => ok_json(json!(Vault::tag_counts(&space.links))),
+            "/api/tags" => ok_json(json!(v.tag_counts(&space.links))),
             "/api/preview" => {
                 let Some(rel) = v.get(arg("p")).filter(|p| is_note(p)) else { return gone() };
                 read_text(&v.abs(rel)).map_or_else(|_| gone(), |src| reply("text/html; charset=utf-8", render::preview(&v, rel, &src, arg("a"))))
@@ -477,9 +513,39 @@ fn gone() -> Res {
     Response::builder().status(404).body(vec![]).unwrap()
 }
 
-/// What the sidebar shows: notes, and attachments with their kind.
+/// What a changed file on disk affects.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    Files,
+    Style,
+    Settings,
+}
+
+/// What the sidebar shows: notes, attachments with their kind, and other files if they are wanted.
+/// `times` follows the order of these three, and is only filled when the files are sorted by time.
 fn listing(v: &Vault) -> Value {
-    json!({"notes": v.notes().collect::<Vec<_>>(), "media": v.attachments().map(|(f, k)| (f.clone(), json!(k))).collect::<serde_json::Map<_, _>>()})
+    let order = v.prefs.sort_order.as_str();
+    let time = |f: &String| {
+        let s = v.stamp(f)?;
+        let t = if order.starts_with("byCreated") { s.created } else { s.modified };
+        t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+    };
+    let all = v.notes().chain(v.attachments().map(|a| a.0)).chain(v.others());
+    let times: Vec<_> = if order.starts_with("by") { all.map(|f| time(f).unwrap_or(0)).collect() } else { vec![] };
+    let excluded = v.excluded();
+    json!({
+        "notes": v.notes().collect::<Vec<_>>(),
+        "media": v.attachments().map(|(f, k)| (f.clone(), json!(k))).collect::<serde_json::Map<_, _>>(),
+        "others": v.others().collect::<Vec<_>>(), "times": times,
+        "excluded": v.notes().filter(|f| excluded(f)).collect::<Vec<_>>(),
+    })
+}
+
+/// How notes look: Obsidian's appearance, and its reading settings as `view`.
+fn look(v: &Vault) -> Value {
+    let mut a = appearance(&v.settings);
+    a["view"] = json!(v.prefs);
+    a
 }
 
 fn serve_file(v: &Vault, rel: &str, req: &Request<Vec<u8>>) -> Res {
