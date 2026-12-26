@@ -36,7 +36,7 @@ button,input{font:inherit;color:inherit}
 button{background:none;border:0;border-radius:6px;padding:0;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-1px}#scroll:focus{outline:none}
 mark{background:var(--mark);color:inherit;border-radius:3px}
-svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;display:block}svg .fill{fill:currentColor}
+:is(.mv-bar,#findbar,#tabs) svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;display:block}svg .fill{fill:currentColor}
 .mv-bar{height:44px;flex:none}
 #side{width:260px;flex:none;background:var(--background-secondary);border-right:1px solid var(--background-modifier-border);display:flex;flex-direction:column}
 .noside #side,.noaside #aside{display:none}

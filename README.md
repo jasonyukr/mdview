@@ -6,6 +6,7 @@ A fast, read-only viewer for Obsidian vaults on macOS, with a Linux port in prog
 
     ./install-macos.sh          # installs into /Applications, adds it to Finder's "Open With"
     ./bundle.sh                 # or only build mdview.app here
+    ./release.sh                # or a zip to hand out, in dist/
 
 **Linux** (written but not yet compiled or tested; needs WebKitGTK 4.1, ideally 2.44 or later)
 

@@ -50,8 +50,8 @@ In priority order. macOS comes first, and CSS support must not regress.
 
 ## 5. Sharing with others
 
-- [ ] Developer ID signing and notarisation (the app is only signed for local use)
-- [ ] Release builds for macOS and Linux
+- [ ] Developer ID signing and notarisation: `release.sh` does both once there is a Developer ID certificate; until then the app is only signed for local use
+- [ ] Release builds: `./release.sh` works for macOS (Apple silicon); the Linux half and `.github/workflows/release.yml` still need a first run
 - [ ] Choose a licence
 
 ## Not planned

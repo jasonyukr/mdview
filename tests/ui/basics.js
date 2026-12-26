@@ -32,6 +32,7 @@ test(async () => {
   doc.querySelector('details.callout').open = true; await until('unfolds', () => !doc.querySelector('.is-collapsed'));
   await until('mermaid is not loaded without a diagram', () => !window.mermaid);
   await go('Diagram.md'); await until('mermaid diagram', () => doc.querySelectorAll('.mermaid svg .node').length === 2);
+  await until('drawings in notes keep their size', () => doc.querySelector('.mermaid svg').getBoundingClientRect().width > 60 && doc.querySelector('#drawn').getBoundingClientRect().width === 200);
   await until('a broken diagram stays readable', () => doc.innerText.includes('This diagram has an error') && doc.innerText.includes('grph TD') && !document.querySelector('body>[id^=dmv]'));
   await go('Callouts.md'); outside('icons'); await until('snippets choose icons', () => !!doc.querySelector('[data-callout="tip"] .lucide-rocket path') && !!doc.querySelector('[data-callout="mine"] #own'));
   await go('Two.md');

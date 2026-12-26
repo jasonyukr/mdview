@@ -16,7 +16,8 @@ cat > $A/Info.plist <<'P'
 <key>CFBundleExecutable</key><string>mdview</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleShortVersionString</key><string>VERSION</string>
+<key>CFBundleVersion</key><string>VERSION</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.4</string>
 <key>CFBundleDocumentTypes</key><array><dict>
@@ -39,5 +40,11 @@ cat > $A/Info.plist <<'P'
 </dict></array>
 </dict></plist>
 P
-codesign --force -s - mdview.app
+sed -i '' "s/VERSION/$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)/" $A/Info.plist
+# MDVIEW_SIGN_ID: a "Developer ID Application: …" identity; without one the app only runs trusted here.
+if [ -n "$MDVIEW_SIGN_ID" ]; then
+  codesign --force --options runtime --timestamp -s "$MDVIEW_SIGN_ID" mdview.app
+else
+  codesign --force -s - mdview.app
+fi
 echo "Built $(pwd)/mdview.app"

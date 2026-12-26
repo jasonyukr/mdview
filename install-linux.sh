@@ -1,14 +1,18 @@
 #!/bin/sh
-# Builds mdview and installs it for the current user.
+# Installs mdview for the current user: the binary next to this script, or else a fresh build.
 set -e
 cd "$(dirname "$0")"
-cargo build --release
+SRC=./mdview
+if [ ! -x "$SRC" ]; then
+  cargo build --release
+  SRC="${CARGO_TARGET_DIR:-target}/release/mdview"
+fi
 BIN="$HOME/.local/bin"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 mkdir -p "$BIN" "$APPS" "$ICONS"
 install -m 644 assets/icon.svg "$ICONS/mdview.svg"
-install -m 755 "${CARGO_TARGET_DIR:-target}/release/mdview" "$BIN/mdview"
+install -m 755 "$SRC" "$BIN/mdview"
 cat > "$APPS/mdview.desktop" <<D
 [Desktop Entry]
 Type=Application
