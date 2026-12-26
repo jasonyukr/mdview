@@ -226,3 +226,15 @@ fn embedded_notes_are_tracked() {
     let (_t, v) = vault(&[("a.md", ""), ("b.md", "![[c#H]] ![[c]]"), ("c.md", "# H\nx"), ("d.md", "")]);
     assert_eq!(render(&v, "a.md", "![[b]] [[d]]").embeds, ["b.md", "c.md"]);
 }
+
+#[test]
+fn attachments() {
+    let (_t, v) = vault(&[("a.md", ""), ("d/x y.pdf", ""), ("s.xlsx", ""), ("p.png", "")]);
+    let h = |s: &str| render(&v, "a.md", s).chunks.concat();
+    assert!(h("![[x y.pdf#page=3&height=400]]").contains(r#"src="/file/0/d/x%20y.pdf#page=3" style="height:400px""#), "{}", h("![[x y.pdf#page=3&height=400]]"));
+    assert!(h("[[x y.pdf]]").contains(r#"data-n="d/x y.pdf""#));
+    assert!(h("[[s.xlsx]]").contains(r#"data-f="s.xlsx""#));
+    assert_eq!(v.attachments().map(|a| a.1).collect::<Vec<_>>(), ["pdf", "image"]);
+    let hits = v.search("x pdf", &AtomicU64::new(0), 0);
+    assert_eq!(hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), ["d/x y.pdf"]);
+}

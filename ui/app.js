@@ -55,7 +55,7 @@ dark.addEventListener('change', look);
 let top_;
 function buildTree() {
   top_ = {dirs: new Map(), files: []};
-  for (const p of tab.space.notes) {
+  for (const p of [...tab.space.notes, ...Object.keys(tab.space.media)]) {
     const parts = p.split('/'); let n = top_;
     for (let i = 0; i < parts.length - 1; i++) {
       if (!n.dirs.has(parts[i])) n.dirs.set(parts[i], {dirs: new Map(), files: []});
@@ -105,8 +105,10 @@ tree.onclick = e => {
 };
 
 // ---------- notes
+const has = (s, p) => s.notes.includes(p) || p in s.media;
 async function show(path, {anchor, y = 0, keep} = {}) {
   const n = ++seq;
+  if (tab.space.media[path]) return view(path, keep);
   let d;
   try { d = await get(api('note', '&p=' + E(path))); } catch { if (n === seq) blank('This note is no longer in the vault'); return; }
   if (n !== seq) return;
@@ -117,11 +119,9 @@ async function show(path, {anchor, y = 0, keep} = {}) {
   const sizer = el('div', 'markdown-preview-sizer markdown-preview-section');
   sizer.innerHTML = d.html; doc.replaceChildren(sizer);
   prepare(doc, d);
-  $('crumb').replaceChildren(folder(d.path) ? nfc(folder(d.path)).replaceAll('/', ' / ') + ' / ' : '', el('b', '', nfc(d.title)));
   $('words').textContent = d.words.toLocaleString() + ' words';
-  ipc('title', nfc(d.title));
-  ui.last[tab.space.root] = d.path; save(); drawTabs();
-  outline(); links(); if (!keep) reveal(d.path);
+  ui.last[tab.space.root] = d.path;
+  frame(keep);
   const back = y > 0 && !keep;
   sc.style.overflowAnchor = back ? 'none' : '';
   sc.scrollTop = y;
@@ -129,6 +129,23 @@ async function show(path, {anchor, y = 0, keep} = {}) {
   if (anchor || y) { await jump(anchor, y, n); }
   if (back && n === seq) settle(y, n);
   if (!$('findbar').hidden) find(false);
+}
+/** Everything around the content: title, tab, outline, backlinks, sidebar. */
+function frame(keep) {
+  const p = cur.path;
+  $('crumb').replaceChildren(folder(p) ? folder(p).replaceAll('/', ' / ') + ' / ' : '', el('b', '', title(p)));
+  ipc('title', title(p)); save(); drawTabs();
+  outline(); links(); if (!keep) reveal(p);
+}
+/** Shows an attachment instead of a note. */
+function view(path, keep) {
+  const kind = tab.space.media[path], e = el({image: 'img', pdf: 'iframe'}[kind] || kind);
+  cur = {path, embeds: []}; toc = [];
+  // The number makes an edited file load again.
+  e.src = `/file/${tab.space.id}/${path.split('/').map(E).join('/')}?${seq}`;
+  if (kind === 'pdf') e.title = title(path); else if (kind === 'image') e.alt = title(path); else e.controls = true;
+  doc.className = 'mv-file mv-' + kind; doc.replaceChildren(e);
+  $('words').textContent = ''; closeFind(); sc.scrollTop = 0; frame(keep);
 }
 // Images of unknown size grow after a saved position is set. The browser would move the page along
 // with them, although the position was measured with the images in place. So scroll anchoring
@@ -204,7 +221,7 @@ function nav() { $('back').disabled = !tab || tab.at <= 0; $('fwd').disabled = !
 const newTabKey = e => e.button === 1 || (root.classList.contains('mac') ? e.metaKey : e.ctrlKey);
 const follow = (e, path, anchor) => newTabKey(e) ? newTab(tab.space, path, anchor) : go(path, anchor);
 async function loadSpace(id) {
-  if (!spaces.has(id)) spaces.set(id, await get('/api/space?v=' + id));
+  if (!spaces.has(id)) { const s = await get('/api/space?v=' + id); spaces.set(id, Object.assign(s, s.files)); }
   return spaces.get(id);
 }
 async function newTab(space, path, anchor) {
@@ -229,7 +246,7 @@ function useSpace() {
   const s = tab.space;
   $('vault').textContent = nfc(s.name);
   document.body.classList.toggle('readable', s.readable);
-  q.value = ''; search(); restyle(s.look); setNotes(s.notes); buildTree();
+  q.value = ''; search(); restyle(s.look); setNotes(s); buildTree();
 }
 function closeTab(t) {
   const i = tabs.indexOf(t); if (i < 0) return;
@@ -496,7 +513,7 @@ function cmd(c) {
   switch (c) {
     case 'quick': $('palette').hidden = false; $('p').value = ''; suggest(); $('p').focus(); break;
     case 'search': if (!sideOn()) cmd('side'); q.focus(); q.select(); break;
-    case 'find': $('findbar').hidden = false; { const s = String(getSelection()).trim(); if (s && !s.includes('\n')) $('f').value = s; } $('f').focus(); $('f').select(); find(true); break;
+    case 'find': if (doc.classList.contains('mv-file')) break; $('findbar').hidden = false; { const s = String(getSelection()).trim(); if (s && !s.includes('\n')) $('f').value = s; } $('f').focus(); $('f').select(); find(true); break;
     case 'pick': case 'quit': ipc(c); break;
     case 'newtab': newTab(tab.space); cmd('quick'); break;
     case 'closetab': tab ? closeTab(tab) : ipc('quit'); break;
@@ -541,7 +558,7 @@ function blank(msg, body) {
   cur = null; toc = []; const d = el('div', 'mv-empty'); d.append(el('h2', '', msg), ...(body || []));
   doc.replaceChildren(d); $('toc').replaceChildren(); $('back-links').replaceChildren(); $('crumb').textContent = ''; $('words').textContent = '';
 }
-function setNotes(l) { tab.space.notes = l; index = l.map(path => ({path, t: title(path).toLowerCase(), p: nfc(path).toLowerCase()})); }
+function setNotes(s) { index = [...s.notes, ...Object.keys(s.media).filter(p => s.media[p] === 'pdf')].map(path => ({path, t: title(path).toLowerCase(), p: nfc(path).toLowerCase()})); }
 
 window.app = {
   cmd,
@@ -553,11 +570,11 @@ window.app = {
   linksReady(id) { if (cur && tab.space.id === id) links(); },
   async changed(id, files, list) {
     const s = spaces.get(id); if (!s) return;
-    if (list) s.notes = await get('/api/notes?v=' + id).catch(() => s.notes);
+    if (list) Object.assign(s, await get('/api/files?v=' + id).catch(() => ({})));
     // Tabs in the background are drawn again when they are shown.
     if (tab?.space !== s) return;
-    if (list) { setNotes(s.notes); buildTree(); }
-    if (cur && !s.notes.includes(cur.path)) { ++seq; blank('This note was moved or deleted'); }
+    if (list) { setNotes(s); buildTree(); }
+    if (cur && !has(s, cur.path)) { ++seq; blank('This file was moved or deleted'); }
     // Redraw for the note itself, a note it embeds, or a missing target that may exist now.
     else if (cur && (files.some(f => f === cur.path || cur.embeds.includes(f)) || (list && doc.querySelector('.is-unresolved,.mv-lost')))) show(cur.path, {keep: true});
     if (q.value.trim()) search();
@@ -581,7 +598,7 @@ async function opens() {
       const old = tab.space;
       if (old !== s || o.note) { Object.assign(tab, {space: s, hist: [], at: -1, side: false}); cur = null; ++seq; useSpace(); look(); nav(); release(old); }
     } else await newTab(s);
-    const last = ui.last[s.root], p = o.note || (s.notes.includes(last) ? last : s.notes[0]);
+    const last = ui.last[s.root], p = o.note || (has(s, last) ? last : s.notes[0]);
     if (p && (o.note || !cur)) await go(p); else if (!cur) blank('No Markdown notes in this folder');
   }
   if (!tab) {

@@ -1,7 +1,7 @@
 mod platform;
 
 use mdview::render::{self, Doc, stem};
-use mdview::vault::{LinkCache, Vault, appearance, read_text, root_for};
+use mdview::vault::{LinkCache, Vault, appearance, is_note, read_text, root_for};
 #[cfg(target_os = "macos")]
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -350,12 +350,12 @@ impl App {
         match path {
             "/api/space" => ok_json(json!({
                 "id": space.id, "name": v.name, "root": v.root, "readable": v.readable_width, "loose": space.loose,
-                "notes": v.notes().collect::<Vec<_>>(), "look": appearance(&v.settings),
+                "files": listing(&v), "look": appearance(&v.settings),
             })),
             "/api/look" => ok_json(appearance(&v.settings)),
-            "/api/notes" => ok_json(json!(v.notes().collect::<Vec<_>>())),
+            "/api/files" => ok_json(listing(&v)),
             "/api/note" => {
-                let Some(rel) = v.get(arg("p")) else { return gone() };
+                let Some(rel) = v.get(arg("p")).filter(|p| is_note(p)) else { return gone() };
                 let Ok(src) = read_text(&v.abs(rel)) else { return gone() };
                 let doc = Arc::new(render::render(&v, rel, &src));
                 let id = self.next_doc.fetch_add(1, Ordering::Relaxed) + 1;
@@ -393,7 +393,7 @@ impl App {
         let mut r = reply("text/html; charset=utf-8", html);
         let csp = format!(
             "default-src 'none'; script-src 'nonce-{}'; style-src 'unsafe-inline'; connect-src {ORIGIN}; \
-             img-src {ORIGIN} https: http: data:; media-src {ORIGIN} https:; base-uri 'none'; form-action 'none'",
+             img-src {ORIGIN} https: http: data:; media-src {ORIGIN} https:; frame-src {ORIGIN}; base-uri 'none'; form-action 'none'",
             self.nonce
         );
         r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
@@ -464,6 +464,11 @@ fn ok_json(v: Value) -> Res {
 }
 fn gone() -> Res {
     Response::builder().status(404).body(vec![]).unwrap()
+}
+
+/// What the sidebar shows: notes, and attachments with their kind.
+fn listing(v: &Vault) -> Value {
+    json!({"notes": v.notes().collect::<Vec<_>>(), "media": v.attachments().map(|(f, k)| (f.clone(), json!(k))).collect::<serde_json::Map<_, _>>()})
 }
 
 fn serve_file(v: &Vault, rel: &str, req: &Request<Vec<u8>>) -> Res {
@@ -737,8 +742,11 @@ fn main() {
             });
         })
         .with_ipc_handler(move |r| b.ipc(r.body()))
-        // The page never navigates; links go through the ipc handler.
-        .with_navigation_handler(|u| u.trim_end_matches('/') == ORIGIN)
+        // The page never navigates; links go through the ipc handler. PDFs load in frames.
+        .with_navigation_handler(|u| {
+            let file = u.strip_prefix(ORIGIN).and_then(|p| p.strip_prefix("/file/"));
+            u.trim_end_matches('/') == ORIGIN || file.is_some_and(|f| f.split(['#', '?']).next().unwrap().to_ascii_lowercase().ends_with(".pdf"))
+        })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_drag_drop_handler(move |e| {
             if let DragDropEvent::Drop { paths, .. } = e {

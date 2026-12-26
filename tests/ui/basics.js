@@ -1,6 +1,6 @@
 test(async () => {
   await until('starts on the first note', () => shows('One.md', 'Line 1 of One'));
-  await until('sidebar lists the notes', () => tree.querySelector('.on')?.dataset.n === 'One.md' && tree.querySelectorAll('[data-dir]').length === 1);
+  await until('sidebar lists the notes', () => tree.querySelector('.on')?.dataset.n === 'One.md' && tree.querySelectorAll('[data-dir]').length === 1 && !!tree.querySelector('[data-n="pic.svg"]') && !tree.querySelector('[data-n="doc.docx"]'));
   click(tree.querySelector('[data-dir="sub"]'));
   await until('folder opens', () => tree.querySelector('[data-n="sub/Deep.md"]'));
   click(link('Two.md')); await until('link', () => shows('Two.md'));
@@ -22,6 +22,8 @@ test(async () => {
   outside('add Late'); await until('missing link resolves', () => !!link('Late.md') && !!tree.querySelector('[data-n="Late.md"]'));
   outside('snippet'); await until('snippet applies live', () => getComputedStyle(doc.querySelector('p')).textTransform === 'uppercase');
   outside('remove Two'); await until('deleted note', () => !cur && doc.innerText.includes('moved or deleted'));
+  await go('pic.svg'); await until('attachment opens in the app', () => cur.path === 'pic.svg' && doc.querySelector('img').naturalWidth === 120 && $('back-links').innerText.includes('One'));
+  await go('One.md'); await until('and back to a note', () => shows('One.md') && !doc.classList.contains('mv-file'));
   for (const c of ['theme', 'theme', 'aside', 'aside', 'bigger', 'actual']) cmd(c);
   await until('commands leave no trace', () => ui.fs === null && ui.aside);
 });

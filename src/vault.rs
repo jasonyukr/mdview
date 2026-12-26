@@ -47,6 +47,17 @@ pub fn is_note(p: &str) -> bool {
     p.len() > 3 && p.is_char_boundary(p.len() - 3) && p[p.len() - 3..].eq_ignore_ascii_case(".md")
 }
 
+/// Attachments the app can show itself: "image", "pdf", "video" or "audio".
+pub fn media(p: &str) -> Option<&'static str> {
+    Some(match p.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "heic" | "heif" | "tif" | "tiff" => "image",
+        "pdf" => "pdf",
+        "mp4" | "mov" | "webm" | "m4v" | "ogv" => "video",
+        "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" => "audio",
+        _ => return None,
+    })
+}
+
 pub fn read_text(p: &Path) -> std::io::Result<String> {
     let bytes = std::fs::read(p)?;
     Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
@@ -210,6 +221,10 @@ impl Vault {
         self.files.iter().filter(|f| is_note(f))
     }
 
+    pub fn attachments(&self) -> impl Iterator<Item = (&String, &'static str)> {
+        self.files.iter().filter_map(|f| Some((f, media(f)?)))
+    }
+
     /// Only indexed files can be reached; this is what keeps `..` and absolute paths out.
     pub fn get(&self, rel: &str) -> Option<&str> {
         self.index(rel).map(|i| self.files[i as usize].as_str())
@@ -287,7 +302,7 @@ impl Vault {
         None
     }
 
-    /// Map of note -> notes linking to it.
+    /// Map of file -> notes linking to it.
     pub fn backlinks(&self, cache: &LinkCache) -> HashMap<String, Vec<String>> {
         let old = std::mem::take(&mut *cache.lock().unwrap());
         let notes: Vec<usize> = (0..self.files.len()).filter(|&i| is_note(&self.files[i])).collect();
@@ -307,7 +322,6 @@ impl Vault {
             for l in links {
                 if let Some(to) = self.resolve(l, from)
                     && to != from
-                    && is_note(to)
                 {
                     let v = map.entry(to.to_owned()).or_default();
                     if v.last() != Some(from) {
@@ -324,7 +338,7 @@ impl Vault {
         map
     }
 
-    /// Every word must occur in the note's path or text. Gives up when `current` moves past `ticket`.
+    /// Every word must occur in the note's path or text; attachments are found by path. Gives up when `current` moves past `ticket`.
     pub fn search(&self, query: &str, current: &AtomicU64, ticket: u64) -> Vec<Hit> {
         let words: Vec<String> = fold(query).split_whitespace().map(str::to_owned).collect();
         if words.is_empty() {
@@ -336,7 +350,7 @@ impl Vault {
         let mut hits: Vec<(bool, Hit)> = self
             .files
             .par_iter()
-            .filter(|f| is_note(f))
+            .filter(|f| is_note(f) || media(f).is_some())
             .filter_map(|f| {
                 if current.load(Ordering::Relaxed) != ticket {
                     return None;
@@ -344,7 +358,7 @@ impl Vault {
                 let path = fold(f);
                 let stem = path.rsplit('/').next().unwrap();
                 let named = words.iter().all(|w| stem.contains(w.as_str()));
-                let text = read_text(&self.abs(f)).ok()?;
+                let text = if is_note(f) { read_text(&self.abs(f)).ok()? } else { String::new() };
                 if !each.iter().zip(&words).all(|(r, w)| path.contains(w.as_str()) || r.is_match(&text)) {
                     return None;
                 }

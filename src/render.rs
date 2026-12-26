@@ -1,5 +1,5 @@
 //! Obsidian-flavoured Markdown -> HTML.
-use crate::vault::{Vault, decode, is_external, is_note, read_text};
+use crate::vault::{Vault, decode, is_external, is_note, media, read_text};
 use crate::{esc, fold};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use pulldown_cmark::{
@@ -727,7 +727,12 @@ impl Renderer<'_> {
         let target = if path.is_empty() { Some(note) } else { self.vault.resolve(&path, note) };
         match target {
             Some(t) => {
-                self.out.push_str(if is_note(t) { "<a class=internal-link data-n=\"" } else { "<a class=\"internal-link att\" data-f=\"" });
+                // `data-n` opens inside the app, `data-f` in another one.
+                self.out.push_str(match (is_note(t), media(t)) {
+                    (true, _) => "<a class=internal-link data-n=\"",
+                    (_, Some(_)) => "<a class=\"internal-link att\" data-n=\"",
+                    _ => "<a class=\"internal-link att\" data-f=\"",
+                });
                 esc(t, &mut self.out);
                 self.out.push('"');
                 self.hrefs(dest, wiki);
@@ -793,8 +798,8 @@ impl Renderer<'_> {
         }
         let url = file_url(self.vault, target);
         let ext = target.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        match ext.as_str() {
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "heic" | "heif" | "tif" | "tiff" => {
+        match media(target) {
+            Some("image") => {
                 // Known dimensions reserve the space, so text does not jump as images load.
                 // JPEG/HEIC are skipped: EXIF rotation can swap their sides.
                 if size.is_none()
@@ -809,13 +814,24 @@ impl Renderer<'_> {
                 esc(label, &mut self.out);
                 let _ = write!(self.out, "\"{attrs}></span>");
             }
-            "mp4" | "mov" | "webm" | "m4v" | "ogv" => {
+            Some("pdf") => {
+                // Obsidian's options: `#page=3`, `#height=400`.
+                let get = |k: &str| anchor?.split(['&', '#']).find_map(|o| o.strip_prefix(k)?.trim().parse::<u32>().ok());
+                let _ = write!(self.out, "<span class=\"internal-embed pdf-embed is-loaded\"><iframe loading=lazy title=\"");
+                esc(stem(target), &mut self.out);
+                let _ = write!(self.out, "\" src=\"{url}#page={}\"", get("page=").unwrap_or(1));
+                if let Some(h) = get("height=") {
+                    let _ = write!(self.out, " style=\"height:{h}px\"");
+                }
+                self.out.push_str("></iframe></span>");
+            }
+            Some("video") => {
                 let _ = write!(self.out, "<video controls preload=metadata src=\"{url}\"{attrs}></video>");
             }
-            "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" => {
+            Some(_) => {
                 let _ = write!(self.out, "<audio controls preload=metadata src=\"{url}\"></audio>");
             }
-            _ => {
+            None => {
                 self.link_open(target, true, false, "");
                 esc(stem(target), &mut self.out);
                 self.out.push_str("</a>");

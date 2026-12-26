@@ -11,7 +11,7 @@ In priority order. macOS comes first, and CSS support must not regress.
   - Each tab keeps its own history and scroll position, and may belong to a different vault or loose file
 - [x] **Remember the window** size and position; fall back safely when that display is gone
 - [x] **Restore open tabs** on launch
-- [ ] **PDFs and other attachments in the sidebar** (189 PDFs across both vaults); decide between showing them inside the app and opening Preview
+- [x] **PDFs and other attachments in the sidebar**: PDFs, images, audio and video open inside the app, as in Obsidian; other files open in their own app
 - [ ] **Callout icons**, including `--callout-icon` and the fold arrow
 - [ ] **App icon**, and a document icon for `.md` files
 
@@ -21,9 +21,9 @@ In priority order. macOS comes first, and CSS support must not regress.
 - [ ] **Check what has never been tried on screen**
   - [ ] Light theme
   - [ ] Drag and drop of files and folders
-  - [ ] Video and audio embeds
-  - [ ] Opening PDFs and other attachments from links
-  - [ ] Collapsed callouts, footnotes, image zoom
+  - [x] Video and audio embeds
+  - [x] Opening PDFs and other attachments from links
+  - [x] Collapsed callouts, footnotes, image zoom
 - [x] **Automated interface tests**: startup, opening a file, links, back and forward, search, live reload (both startup bugs so far were in the interface, which no test covers)
 - [x] **Benchmark for opening and scrolling notes** kept in the repository; so far it only existed in a temporary copy
 - [ ] **CI** running the tests on every push: written in `.github/workflows/test.yml`, starts with the first push to GitHub
