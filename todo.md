@@ -1,0 +1,62 @@
+# mdview to-do
+
+In priority order. macOS comes first, and CSS support must not regress.
+
+## 1. Daily use
+
+- [ ] **Tabs**
+  - Files opened from Finder or by drag and drop open in a new tab, so they no longer replace the current note
+  - ⌘-click a link opens a new tab; a plain click stays in the current one
+  - ⌘T, ⌘W, ⇧⌘[ and ⇧⌘], ⌘1–9; ⌘W closes the window on the last tab
+  - Each tab keeps its own history and scroll position, and may belong to a different vault or loose file
+- [ ] **Remember the window** size and position; fall back safely when that display is gone
+- [ ] **Restore open tabs** on launch
+- [ ] **PDFs and other attachments in the sidebar** (189 PDFs across both vaults); decide between showing them inside the app and opening Preview
+- [ ] **Callout icons**, including `--callout-icon` and the fold arrow
+- [ ] **App icon**, and a document icon for `.md` files
+
+## 2. Confidence
+
+- [ ] **Back up the code**: add a Git remote and push
+- [ ] **Check what has never been tried on screen**
+  - [ ] Light theme
+  - [ ] Drag and drop of files and folders
+  - [ ] Video and audio embeds
+  - [ ] Opening PDFs and other attachments from links
+  - [ ] Collapsed callouts, footnotes, image zoom
+- [ ] **Automated interface tests**: startup, opening a file, links, back and forward, search, live reload (both startup bugs so far were in the interface, which no test covers)
+- [ ] **Benchmark for opening and scrolling notes** kept in the repository; so far it only existed in a temporary copy
+- [ ] **CI** running the tests on every push (needs the remote)
+
+## 3. Closer to Obsidian
+
+- [ ] **Math**: about 38 formulas in `main` contain TeX commands but show as plain text; find which commands are missing
+- [ ] **Shell and code text between `$` signs** treated as math (about 85 cases in `main`)
+- [ ] **Custom task states** such as `- [/]` and `- [-]`
+- [ ] **Inline footnotes** `^[text]`
+- [ ] **Hover preview** of internal links
+- [ ] **Tag list** in the sidebar
+- [ ] **Search operators**: `path:`, `tag:`, `"exact phrase"`
+- [ ] **Raw HTML blocks** have no `.el-*` wrapper
+- [ ] **Mermaid diagrams** (none of the current notes use them)
+- [ ] **Community themes** (none active; Adwaita and Minimal are installed)
+
+## 4. Linux
+
+- [ ] First compile of the port, using `linux/Dockerfile`
+- [ ] Run the tests there, including the case-sensitive file name test
+- [ ] Check the window on X11 and Wayland, the Ctrl shortcuts, and opening and revealing files
+- [ ] Test `install-linux.sh`, then remove the "not yet tested" note from the README
+
+## 5. Sharing with others
+
+- [ ] Developer ID signing and notarisation (the app is only signed for local use)
+- [ ] Release builds for macOS and Linux
+- [ ] Choose a licence
+
+## Not planned
+
+- Editing notes: mdview is a viewer; ⌘E opens the note in Obsidian
+- Obsidian plugins such as Dataview
+- A native toolkit (GPUI, iced, egui, Slint): no CSS engine
+- The 0.1 s pause on the first fast scroll of very heavy notes: it is spent in macOS and WebKit graphics, not in this app
