@@ -273,7 +273,7 @@ impl App {
                 }
                 ok_json(json!({
                     "path": rel, "title": stem(rel), "doc": id, "html": doc.chunks[0],
-                    "chunks": doc.chunks.len(), "toc": doc.toc, "words": doc.words, "classes": doc.classes,
+                    "chunks": doc.chunks.len(), "toc": doc.toc, "words": doc.words, "classes": doc.classes, "embeds": doc.embeds,
                 }))
             }
             "/api/backlinks" => ok_json(json!(self.backlinks.lock().unwrap().get(arg("p")).cloned().unwrap_or_default())),

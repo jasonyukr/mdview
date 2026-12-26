@@ -221,3 +221,8 @@ fn a_note_can_embed_its_own_sections() {
     let (_t, v) = vault(&[("x.md", "![[y]]"), ("y.md", "![[x]]")]);
     assert!(render(&v, "x.md", "![[y]]").chunks.concat().contains("Embed loop"));
 }
+#[test]
+fn embedded_notes_are_tracked() {
+    let (_t, v) = vault(&[("a.md", ""), ("b.md", "![[c#H]] ![[c]]"), ("c.md", "# H\nx"), ("d.md", "")]);
+    assert_eq!(render(&v, "a.md", "![[b]] [[d]]").embeds, ["b.md", "c.md"]);
+}

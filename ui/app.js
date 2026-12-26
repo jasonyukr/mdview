@@ -425,8 +425,9 @@ window.app = {
   linksReady() { if (cur) links(); },
   async changed(files, list) {
     if (list) { setNotes(await get('/api/notes')); buildTree(); }
-    if (cur && files.includes(cur.path)) show(cur.path, {keep: true});
-    else if (cur && !notes.includes(cur.path)) { ++seq; blank('This note was moved or deleted'); }
+    if (cur && !notes.includes(cur.path)) { ++seq; blank('This note was moved or deleted'); }
+    // Redraw for the note itself, a note it embeds, or a missing target that may exist now.
+    else if (cur && (files.some(f => f === cur.path || cur.embeds.includes(f)) || (list && doc.querySelector('.is-unresolved,.mv-lost')))) show(cur.path, {keep: true});
     if (q.value.trim()) search();
   },
   // One at a time: at launch the page's own call and a file from Finder can coincide,

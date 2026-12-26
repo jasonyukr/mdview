@@ -55,6 +55,8 @@ pub struct Doc {
     pub words: usize,
     /// `cssclasses` from the frontmatter, applied to the note element.
     pub classes: Vec<String>,
+    /// Notes embedded at any depth; when one changes, this note must be drawn again.
+    pub embeds: Vec<String>,
 }
 
 pub fn file_url(rel: &str) -> String {
@@ -830,6 +832,9 @@ impl Renderer<'_> {
             esc(stem(target), &mut self.out);
             self.out.push_str("</span>");
             return;
+        }
+        if !self.doc.embeds.iter().any(|e| e == target) {
+            self.doc.embeds.push(target.to_owned());
         }
         let text = read_text(&self.vault.abs(target)).unwrap_or_default();
         let body = strip_comments(split_frontmatter(&text).1);
