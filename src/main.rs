@@ -589,7 +589,7 @@ impl App {
                 if let Some(p) = file() {
                     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
                     // Anything that could execute is only shown in the file manager, never launched.
-                    if matches!(ext.as_str(), "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "txt" | "csv" | "docx" | "xlsx" | "pptx" | "numbers" | "pages" | "key" | "mp4" | "mov" | "mp3" | "m4a" | "wav") {
+                    if matches!(ext.as_str(), "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "txt" | "csv" | "docx" | "xlsx" | "pptx" | "numbers" | "pages" | "key" | "mp4" | "mov" | "mp3" | "m4a" | "wav" | "webm" | "mkv" | "3gp" | "m4v" | "ogv" | "ogg" | "flac" | "aac") {
                         platform::open(p.as_os_str());
                     } else {
                         platform::reveal(&p);

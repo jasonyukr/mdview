@@ -400,3 +400,66 @@ fn what_can_be_dropped() {
     }
     assert!(!mdview::vault::can_open(std::path::Path::new("")));
 }
+
+#[test]
+fn coloured_highlights() {
+    has("==🔴Important== x", "<mark data-color=red>Important</mark>");
+    has("==🔵 with **bold**==", "<mark data-color=blue>with <strong>bold</strong></mark>");
+    has("==plain🔴==", "<mark>plain🔴</mark>");
+    has("==🔴==", "<mark>🔴</mark>");
+}
+
+#[test]
+fn escaped_signs_are_text() {
+    lacks("\\#nottag and x \\#no", "class=tag");
+    has("a \\#nottag b", "a #nottag b");
+    has("\\\\ #tag", "class=tag");
+    has("## C\\# notes", "data-heading=\"C# notes\">C# notes</h2>");
+    lacks("\\==x==", "<mark>");
+    has("\\%%shown\\%% end", "%%shown%% end");
+}
+
+#[test]
+fn unclosed_comments_hide_the_rest() {
+    let src = "before\n\n%%\nsecret\n\n# also secret\n";
+    has(src, "before");
+    lacks(src, "secret");
+    has("50%% off\n\nstill here", "still here");
+    has("%%a%% shown\n\n%%\nb\n%%\nafter", "after");
+}
+
+#[test]
+fn emoji_tags() {
+    has("#🎉party", r##"href="#🎉party">#🎉party</a>"##);
+    has("a #tag-🔥 b", ">#tag-🔥</a> b");
+    lacks("#️⃣ x", "class=tag");
+    lacks("#1984", "class=tag");
+    assert_eq!(mdview::vault::tags("x #🎉party y #tag"), ["tag", "🎉party"]);
+}
+
+#[test]
+fn nested_items_are_embedded_as_lists() {
+    let note = "- a\n\t- b ^deep\n\t\t- c\n\t- d\n\n1. one\n\n   more ^x\n\n- loose ^loose\n\n  - child\n\n- other\n";
+    let (_t, v) = vault(&[("n.md", note)]);
+    let h = |s: &str| render(&v, "a.md", s).chunks.concat();
+    let deep = h("![[n#^deep]]");
+    assert!(deep.contains("<ul><li>b<ul><li>c</li></ul></li></ul>") && !deep.contains("<pre") && !deep.contains(">d<"), "{deep}");
+    let loose = h("![[n#^loose]]");
+    assert!(loose.contains("loose") && loose.contains("child") && !loose.contains("other"), "{loose}");
+}
+
+#[test]
+fn web_pages_become_links() {
+    has("![](https://www.youtube.com/watch?v=abc&t=1)", r#"data-ext="https://www.youtube.com/watch?v=abc&amp;t=1""#);
+    has("![](https://twitter.com/a/status/1)", "<b>Post on X</b>");
+    has("![](https://x.com/logo.png)", "<img");
+    has("<iframe width=9 src=\"https://www.youtube.com/embed/abc?x=1\" allowfullscreen></iframe>", r#"href="https://www.youtube.com/watch?v=abc""#);
+    has("text <iframe src='//e.com/?a=1&amp;b=2'></iframe> end", r#"data-ext="https://e.com/?a=1&amp;b=2" title="https://e.com/?a=1&amp;b=2"><b>Web page</b> <span>https://e.com/?a=1&amp;b=2</span></a> end"#);
+    has("<iframe src=\"javascript:x\"></iframe>", "&lt;iframe");
+    lacks("<iframe src=\"https://e.com/\"x=\"><script>\"></iframe>", "<script");
+}
+
+#[test]
+fn picture_options_reach_the_page() {
+    has("![[p q.png#invert|300]]", r##"src="p q.png#invert" alt="""##);
+}

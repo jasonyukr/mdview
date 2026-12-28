@@ -11,6 +11,7 @@ test(async () => {
   cmd('theme'); if (base() !== 'dark') cmd('theme');
   folded.add(doc.querySelector('[data-heading="Folded"]').id); fold();
   await until('part of the note is folded', () => base() === 'dark' && !!doc.querySelector('.mv-folded'));
+  await until('a broken video can be opened elsewhere', () => !!doc.querySelector('video + .mv-big'));
   sc.scrollTop = 300; await wait(50);
   // Pictures above may still grow; what counts is that the text stays where it was.
   const at = () => doc.querySelector('[data-heading="Folded"]').getBoundingClientRect().top, y = at(), still = () => Math.abs(at() - y) < 2;

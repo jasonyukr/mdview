@@ -31,12 +31,14 @@ macro_rules! re {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($s).unwrap());
     };
 }
-re!(INLINE, r#"https?://[^\s<>"`]+|==|#[\p{L}\p{M}\p{N}_/\-]+"#);
+re!(INLINE, r#"https?://[^\s<>"`]+|==|#(?:[\p{L}\p{N}_/\-]|[\p{S}&&[^\x00-\x7f]])(?:[\p{L}\p{M}\p{N}_/\-\x{200d}]|[\p{S}&&[^\x00-\x7f]])*"#);
 re!(BLOCK_ID, r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$");
 re!(CALLOUT, r"^\[!([^\]\n]+)\]([+-]?)[ \t]*");
 re!(BAD_TAG, r"(?i)</?(script|iframe|frame|object|embed|link|meta|base|form)\b");
 re!(STYLE, r"(?is)<style\b[^>]*>(.*?)</style\s*>");
 re!(ROOT_SEL, r"(^|[{},;\s])(?:body|html|:root)(\s*[{,])");
+re!(IFRAME, r#"(?is)<iframe\b((?:[^>"']|"[^"]*"|'[^']*')*)>(?:\s*</iframe\s*>)?"#);
+re!(IFRAME_SRC, r#"(?i)\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#);
 re!(HTML_SKIP, r"(?is)<!--.*?-->|(<(?:style|script)\b[^>]*>).*?(</(?:style|script)\s*>)");
 re!(HTML_TAG, r#"<(/?)([A-Za-z][A-Za-z0-9-]*)(?:[^<>"']|"[^"]*"|'[^']*')*?(/?)>"#);
 re!(HTML_SRC, r#"(?i)(<(?:img|video|audio|source)\b[^>]*?\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)')"#);
@@ -133,7 +135,8 @@ pub fn render(vault: &Vault, rel: &str, src: &str) -> Doc {
 /// The start of a note, or the part named by an element id such as `h:heading`, for hover previews.
 pub fn preview(vault: &Vault, rel: &str, src: &str, id: &str) -> String {
     let body = strip_comments(split_frontmatter(src).1);
-    let part = (!id.is_empty()).then(|| section(&body, id)).flatten().unwrap_or(&body);
+    let part = (!id.is_empty()).then(|| section(&body, id)).flatten();
+    let part = part.as_deref().unwrap_or(&body);
     // Cut between paragraphs, so the end is not a broken half of something.
     let end = part.match_indices("\n\n").map(|m| m.0).take_while(|&i| i < 3000).last().filter(|_| part.len() > 3000);
     let mut r = Renderer { vault, doc: Doc::default(), out: String::new(), stack: vec![(String::new(), String::new()), (rel.to_owned(), id.to_owned())], ids: HashMap::new() };
@@ -167,7 +170,6 @@ fn strip_comments(src: &str) -> Cow<'_, str> {
     if !src.contains("%%") {
         return Cow::Borrowed(src);
     }
-    // An unmatched %% stays literal rather than swallowing the rest of the note.
     let marks = outside_code(src, "%%", true);
     let mut out = String::with_capacity(src.len());
     let mut last = 0;
@@ -175,8 +177,24 @@ fn strip_comments(src: &str) -> Cow<'_, str> {
         out.push_str(&src[last..p[0]]);
         last = p[1] + 2;
     }
-    out.push_str(&src[last..]);
+    // As in Obsidian, a comment that is never closed hides the rest when it starts its line. Any other
+    // single %%, as in "100%% sure", is just text.
+    let open = marks.chunks_exact(2).remainder().first().filter(|&&m| src[..m].rsplit('\n').next().unwrap_or("").trim().is_empty());
+    out.push_str(&src[last..open.map_or(src.len(), |&m| m)]);
     Cow::Owned(out)
+}
+
+/// Marks `\#` and `\=` as finished, so that they start neither a tag nor a highlight.
+fn keep_escapes<'a>(src: &'a str, e: Event<'a>, r: std::ops::Range<usize>) -> impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)> {
+    let escaped = r.start > 0 && src.as_bytes()[r.start - 1] == b'\\';
+    let (first, rest) = match e {
+        Event::Text(t) if escaped && t.starts_with(['#', '=']) => {
+            let rest = (t.len() > 1).then(|| Event::Text(t[1..].to_owned().into()));
+            (Event::InlineHtml(t[..1].to_owned().into()), rest)
+        }
+        e => (e, None),
+    };
+    std::iter::once((first, r.clone())).chain(rest.map(|e| (e, r)))
 }
 
 /// Turns `^[inline footnotes]` into ordinary ones.
@@ -227,7 +245,9 @@ fn outside_code(src: &str, mark: &str, paired: bool) -> Vec<usize> {
                 let b = line.as_bytes();
                 let mut i = 0;
                 while i < b.len() {
-                    if b[i] == b'`' && !(paired && marks.len() % 2 == 1) {
+                    if b[i] == b'\\' && !(paired && marks.len() % 2 == 1) {
+                        i += 2;
+                    } else if b[i] == b'`' && !(paired && marks.len() % 2 == 1) {
                         let n = b[i..].iter().take_while(|&&x| x == b'`').count();
                         i += n;
                         if let Some(e) = line[i..].find(&"`".repeat(n)) {
@@ -276,18 +296,26 @@ fn is_formula(t: &str) -> bool {
 }
 
 /// The part of a note addressed by `#heading` or `#^block`.
-fn section<'a>(src: &'a str, anchor: &str) -> Option<&'a str> {
+fn section<'a>(src: &'a str, anchor: &str) -> Option<Cow<'a, str>> {
     let want = anchor_id(anchor);
     let mut events = Parser::new_ext(src, options()).into_offset_iter();
     if let Some(id) = want.strip_prefix('^') {
         let mut best: Option<std::ops::Range<usize>> = None;
         let mut prev: Option<std::ops::Range<usize>> = None;
+        let mut item = 0; // where the text of the item found last begins
         for (e, r) in events {
             if !matches!(e, Event::Start(Tag::Paragraph | Tag::Item | Tag::Heading { .. } | Tag::Table(_) | Tag::BlockQuote(_) | Tag::List(_) | Tag::CodeBlock(_))) {
                 continue;
             }
             let first = src[r.clone()].lines().find(|l| BLOCK_ID.captures(l).is_some_and(|c| c[1].eq_ignore_ascii_case(id)));
             if let Some(l) = first {
+                // The first paragraph of an item stands for the item with all below it.
+                if matches!(e, Event::Start(Tag::Paragraph)) && best.as_ref().is_some_and(|b| b.start < r.start && item == b.start && !src[b.start..r.start].contains('\n')) {
+                    continue;
+                }
+                if matches!(e, Event::Start(Tag::Item)) {
+                    item = r.start;
+                }
                 // An id alone on its line labels the block before it.
                 best = if l.trim().starts_with('^') && src[r.clone()].trim() == l.trim() { prev.clone() } else { Some(r.clone()) };
             }
@@ -295,14 +323,14 @@ fn section<'a>(src: &'a str, anchor: &str) -> Option<&'a str> {
                 prev = Some(r);
             }
         }
-        return best.map(|r| &src[r]);
+        return best.map(|r| unindent(src, r));
     }
     let mut start: Option<(usize, HeadingLevel)> = None;
     while let Some((e, r)) = events.next() {
         if let Event::Start(Tag::Heading { level, .. }) = e {
             if let Some((s, l)) = start {
                 if level <= l {
-                    return Some(&src[s..r.start]);
+                    return Some(src[s..r.start].into());
                 }
                 continue;
             }
@@ -319,7 +347,21 @@ fn section<'a>(src: &'a str, anchor: &str) -> Option<&'a str> {
             }
         }
     }
-    start.map(|(s, _)| &src[s..])
+    start.map(|(s, _)| src[s..].into())
+}
+
+/// Part of a note without the indentation of its first line, which would turn a nested item into code.
+fn unindent(src: &str, mut r: std::ops::Range<usize>) -> Cow<'_, str> {
+    // The parser may count the line break before a nested item as part of it.
+    r.start = r.end - src[r.clone()].trim_start_matches(['\r', '\n']).len();
+    let line = src[..r.start].rfind('\n').map_or(0, |i| i + 1);
+    let from = if src[line..r.start].trim().is_empty() { line } else { r.start };
+    let part = &src[from..r.end];
+    let indent = &part[..part.len() - part.trim_start_matches([' ', '\t']).len()];
+    if indent.is_empty() {
+        return part.into();
+    }
+    part.split_inclusive('\n').map(|l| l.strip_prefix(indent).unwrap_or_else(|| l.trim_start_matches([' ', '\t']))).collect::<String>().into()
 }
 
 struct Renderer<'v> {
@@ -350,7 +392,7 @@ impl Renderer<'_> {
 
     fn markdown(&mut self, src: &str, note: &str) {
         let src = &*inline_footnotes(src);
-        let mut events = TextMergeWithOffset::new(Parser::new_ext(src, options()).into_offset_iter()).map(|(e, _)| e).peekable();
+        let mut events = TextMergeWithOffset::new(Parser::new_ext(src, options()).into_offset_iter().flat_map(|(e, r)| keep_escapes(src, e, r))).map(|(e, _)| e).peekable();
         let mut depth = 0usize; // block nesting
         let mut inline = 0usize; // inline nesting, so == never crosses tags
         let mut mark: Option<(usize, usize)> = None; // (output offset, inline depth) of an open ==
@@ -413,6 +455,7 @@ impl Renderer<'_> {
                                 }
                                 match &e {
                                     Event::Text(t) | Event::Code(t) | Event::InlineMath(t) => text.push_str(t),
+                                    Event::InlineHtml(t) if matches!(&**t, "#" | "=") => text.push_str(t),
                                     _ => {}
                                 }
                                 inner.push(e);
@@ -787,8 +830,7 @@ impl Renderer<'_> {
             if s == "==" {
                 match *mark {
                     Some((at, d)) if d == inline && !prev.is_some_and(char::is_whitespace) => {
-                        self.out.replace_range(at..at + 2, "<mark>");
-                        self.out.push_str("</mark>");
+                        self.close_mark(at);
                         *mark = None;
                     }
                     _ => {
@@ -823,8 +865,7 @@ impl Renderer<'_> {
                 self.out.push_str("</a>");
                 let rest = &s[u.len()..];
                 if rest.starts_with("==") && let Some((at, d)) = *mark && d == inline {
-                    self.out.replace_range(at..at + 2, "<mark>");
-                    self.out.push_str("</mark>");
+                    self.close_mark(at);
                     *mark = None;
                     esc(&rest[2..], &mut self.out);
                 } else {
@@ -836,6 +877,22 @@ impl Renderer<'_> {
         if let Some(c) = t.chars().next_back() {
             *boundary = c.is_whitespace();
         }
+    }
+
+    /// Ends the highlight whose `==` is at `at`. A colour emoji right after that is its colour.
+    fn close_mark(&mut self, at: usize) {
+        const COLOURS: [(&str, &str); 6] = [("🔴", "red"), ("🟠", "orange"), ("🟡", "yellow"), ("🟢", "green"), ("🔵", "blue"), ("🟣", "purple")];
+        let inside = &self.out[at + 2..];
+        let colour = COLOURS.iter().find(|(e, _)| inside.strip_prefix(e).is_some_and(|rest| !rest.trim().is_empty()));
+        match colour {
+            Some((e, name)) => {
+                let rest = &inside[e.len()..];
+                let end = self.out.len() - rest.trim_start().len();
+                self.out.replace_range(at..end, &format!("<mark data-color={name}>"));
+            }
+            None => self.out.replace_range(at..at + 2, "<mark>"),
+        }
+        self.out.push_str("</mark>");
     }
 
     fn tag(&mut self, name: &str) {
@@ -919,6 +976,10 @@ impl Renderer<'_> {
             attrs.push('"');
         }
         if !wiki && is_external(dest) {
+            if let Some(kind) = web_embed(dest) {
+                self.out.push_str(&web_link(dest, kind));
+                return;
+            }
             self.out.push_str("<img loading=lazy src=\"");
             esc(dest, &mut self.out);
             self.out.push_str("\" alt=\"");
@@ -949,7 +1010,10 @@ impl Renderer<'_> {
                 {
                     let _ = write!(attrs, " width={} height={}", d.width, d.height);
                 }
-                let _ = write!(self.out, "<span class=\"internal-embed image-embed is-loaded\" alt=\"");
+                // Snippets look for what follows the name, such as `#invert` or `#outline`, in `src`.
+                self.out.push_str("<span class=\"internal-embed image-embed is-loaded\" src=\"");
+                esc(&if wiki { dest.to_owned() } else { decode(dest) }, &mut self.out);
+                self.out.push_str("\" alt=\"");
                 esc(label, &mut self.out);
                 let _ = write!(self.out, "\"><img loading=lazy decoding=async src=\"{url}\" alt=\"");
                 esc(label, &mut self.out);
@@ -995,7 +1059,7 @@ impl Renderer<'_> {
         }
         let text = read_text(&self.vault.abs(target)).unwrap_or_default();
         let body = strip_comments(split_frontmatter(&text).1);
-        let text = anchor.map_or(Some(&*body), |a| section(&body, a));
+        let text = anchor.map_or(Some(Cow::Borrowed(&*body)), |a| section(&body, a));
         self.out.push_str("<div class=\"internal-embed markdown-embed\"><div class=markdown-embed-title>");
         self.link_open(&anchor.map_or(target.to_owned(), |a| format!("{target}#{a}")), true, false, "");
         esc(stem(target), &mut self.out);
@@ -1004,7 +1068,7 @@ impl Renderer<'_> {
             Some(p) => {
                 self.out.push_str("<div class=markdown-embed-content><div class=\"markdown-preview-view markdown-rendered\"><div class=\"markdown-preview-sizer markdown-preview-section\">");
                 self.stack.push(part);
-                self.markdown(p, target);
+                self.markdown(&p, target);
                 self.stack.pop();
                 self.out.push_str("</div></div></div>");
             }
@@ -1109,7 +1173,17 @@ impl Renderer<'_> {
     /// Notes may contain HTML. Active elements are neutralised here; the page's
     /// Content-Security-Policy is the real barrier against scripts.
     fn raw_html(&mut self, html: &str, note: &str) {
-        let html = BAD_TAG.replace_all(html, |c: &Captures| c[0].replace('<', "&lt;"));
+        if html.trim().eq_ignore_ascii_case("</iframe>") {
+            return; // its start is already dealt with
+        }
+        // Web pages are not loaded into notes; a link leads to them.
+        let html = IFRAME.replace_all(html, |c: &Captures| {
+            let src = IFRAME_SRC.captures(&c[1]).and_then(|s| s.get(1).or(s.get(2)).or(s.get(3))).map_or("", |m| m.as_str().trim());
+            let url = if src.starts_with("//") { format!("https:{src}") } else { src.to_owned() }.replace("&amp;", "&");
+            let web = url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://") || s.to_ascii_lowercase().starts_with("http://"));
+            if web { web_link(&url, web_embed(&url).unwrap_or("Web page")) } else { c[0].to_owned() }
+        });
+        let html = BAD_TAG.replace_all(&html, |c: &Captures| c[0].replace('<', "&lt;"));
         let html = HTML_SRC.replace_all(&html, |c: &Captures| {
             let src = c.get(2).or(c.get(3)).map_or("", |m| m.as_str());
             let url = match self.vault.resolve(&decode(src), note) {
@@ -1169,6 +1243,26 @@ impl Renderer<'_> {
         }
         self.out.push_str("</span>");
     }
+}
+
+/// What Obsidian would show in place of `![](address)`, for the pages it embeds.
+fn web_embed(url: &str) -> Option<&'static str> {
+    let (host, path) = url.split_once("://")?.1.split_once('/')?;
+    let host = host.to_ascii_lowercase();
+    match host.trim_start_matches("www.").trim_start_matches("m.").trim_start_matches("mobile.") {
+        "youtube.com" | "youtu.be" | "youtube-nocookie.com" => Some("YouTube video"),
+        "twitter.com" | "x.com" if path.contains("/status/") => Some("Post on X"),
+        _ => None,
+    }
+}
+
+fn web_link(url: &str, kind: &str) -> String {
+    // The address of a player only works inside another page.
+    let id = url.split_once("/embed/").filter(|_| kind.starts_with("YouTube")).map(|(_, id)| id.split(['?', '&', '#']).next().unwrap_or(id));
+    let url = id.map_or(url.to_owned(), |id| format!("https://www.youtube.com/watch?v={id}"));
+    let mut u = String::new();
+    esc(&url, &mut u);
+    format!("<a class=\"external-link mv-web\" href=\"{u}\" data-ext=\"{u}\" title=\"{u}\"><b>{kind}</b> <span>{u}</span></a>")
 }
 
 fn scalar(y: &Yaml) -> String {

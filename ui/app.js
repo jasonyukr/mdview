@@ -196,20 +196,24 @@ function view(path, keep) {
 const blobs = new Map(), BIG = 500e6; // element -> address of its blob
 const nearby = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { nearby.unobserve(e.target); toBlob(e.target).catch(report); } }, {rootMargin: '400px'});
 document.addEventListener('error', e => {
-  const m = e.target.closest?.('video,audio'); if (!m || m.dataset.media != null) return;
+  const m = e.target.closest?.('video,audio'); if (!m) return;
+  if (m.src.startsWith('blob:') && !m.nextElementSibling?.matches('.mv-big')) m.after(elsewhere(m, 'This cannot be played here. Open in another app'));
+  if (m.dataset.media != null) return;
   const from = m.getAttribute('src') || m.querySelector('source')?.getAttribute('src'); if (!from) return;
   const u = new URL(from, location.href); if (u.origin !== location.origin && u.protocol !== location.protocol) return;
   m.dataset.media = m.getAttribute('src') || ''; m.dataset.from = u.href; nearby.observe(m);
 }, true);
+/** A button that opens the file of a player in its own app. */
+function elsewhere(m, text) {
+  const b = el('button', 'mv-big', text), path = decodeURIComponent(new URL(m.dataset.from).pathname.replace(/^\/file\/\d+\//, ''));
+  b.onclick = () => ipc('file', path); return b;
+}
 async function toBlob(m) {
   const parts = []; let at = 0, all = 1, type = '';
   while (at < all) {
     const r = await fetch(m.dataset.from, {headers: {Range: `bytes=${at}-`}}); if (!r.ok || !m.isConnected) return;
     const b = await r.blob(); type = r.headers.get('Content-Type') || ''; all = +(r.headers.get('Content-Range') || '').split('/')[1] || b.size;
-    if (all > BIG) {
-      const o = el('button', 'mv-big', 'Too large to play here. Open in another app'), path = decodeURIComponent(new URL(m.dataset.from).pathname.replace(/^\/file\/\d+\//, ''));
-      o.onclick = () => ipc('file', path); return m.replaceWith(o);
-    }
+    if (all > BIG) return m.replaceWith(elsewhere(m, 'Too large to play here. Open in another app'));
     if (!b.size) return; parts.push(b); at += b.size;
   }
   if (!m.isConnected) return;
@@ -613,7 +617,7 @@ doc.addEventListener('click', e => {
     else if (/^(https?|mailto):/i.test(a.getAttribute('href') || '')) ipc('url', a.getAttribute('href'));
     return;
   }
-  if (e.target.tagName === 'IMG') { const i = new Image(); i.src = e.target.src; $('zoom').className = ''; $('zoom').replaceChildren(i); $('zoom').hidden = false; }
+  if (e.target.tagName === 'IMG') { const i = new Image(); i.src = e.target.src; if (e.target.closest('[src*="#invert"]:not(img)')) i.className = 'mv-invert'; $('zoom').className = ''; $('zoom').replaceChildren(i); $('zoom').hidden = false; }
 });
 $('zoom').onclick = e => { if (e.target.tagName === 'IMG' && !$('zoom').classList.contains('full')) $('zoom').classList.add('full'); else $('zoom').hidden = true; };
 
@@ -904,7 +908,7 @@ function standalone() {
   d.body.className = document.body.className; d.body.classList.remove('noside', 'noaside', 'tabbed');
   const note = d.importNode(doc, true); d.body.append(note);
 
-  note.querySelectorAll('script,link,meta,base,.mv-copy,.collapse-indicator').forEach(e => e.remove());
+  note.querySelectorAll('script,link,meta,base,.mv-copy,.mv-big,.collapse-indicator').forEach(e => e.remove());
   note.querySelectorAll('.is-collapsed,.mv-folded').forEach(e => e.classList.remove('is-collapsed', 'mv-folded'));
   note.querySelectorAll('.mv-plain').forEach(e => e.classList.remove('mv-plain'));
   note.querySelectorAll('.mv-far').forEach(e => e.classList.remove('mv-far'));
@@ -921,7 +925,7 @@ function standalone() {
     }
     for (const {name, value} of [...e.attributes]) {
       if (/^on/i.test(name) || /^(srcset|loading|background|data-(n|a|f|ext|c|l|iconed))$/i.test(name)) e.removeAttribute(name);
-      else if (name === 'src' || name === 'poster' || (!link && /^(xlink:)?href$/.test(name) && value[0] !== '#')) e.setAttribute(name, embed(value));
+      else if ((name === 'src' && e.localName !== 'span') || name === 'poster' || (!link && /^(xlink:)?href$/.test(name) && value[0] !== '#')) e.setAttribute(name, embed(value));
       else if (name === 'style' && /url\(/i.test(value)) e.setAttribute(name, ownCss(value, embed));
     }
   }

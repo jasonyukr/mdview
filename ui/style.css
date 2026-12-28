@@ -101,6 +101,9 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 :where(#doc,#peek) :is(img,video){max-width:100%;border-radius:5px;vertical-align:middle}:where(:is(#doc,#peek) img:not([data-sized])){height:auto}:where(#doc img:not(a img)){cursor:zoom-in}
 :where(#doc,#peek) hr{border:0;border-top:var(--hr-thickness) solid var(--hr-color);margin:2em 0}
 :where(#doc,#peek) mark{background:var(--text-highlight-bg);color:inherit;border-radius:3px;padding:.05em .1em}
+:where(#doc,#peek) mark:where([data-color=red]){background:rgba(var(--color-red-rgb),.4)}:where(#doc,#peek) mark:where([data-color=orange]){background:rgba(var(--color-orange-rgb),.4)}:where(#doc,#peek) mark:where([data-color=yellow]){background:rgba(var(--color-yellow-rgb),.4)}:where(#doc,#peek) mark:where([data-color=green]){background:rgba(var(--color-green-rgb),.4)}:where(#doc,#peek) mark:where([data-color=blue]){background:rgba(var(--color-blue-rgb),.4)}:where(#doc,#peek) mark:where([data-color=purple]){background:rgba(var(--color-purple-rgb),.4)}
+.theme-dark :is(.image-embed[src*="#invert"] img,img.mv-invert){filter:invert(1) hue-rotate(180deg)}
+:where(#doc,#peek) .mv-web{display:inline-flex;flex-wrap:wrap;gap:.2em .8em;max-width:100%;padding:.6em .9em;border:1px solid var(--line);border-radius:8px;background:var(--panel);text-decoration:none}.mv-web span{color:var(--soft);overflow-wrap:anywhere}
 :where(#doc,#peek) blockquote{margin:1em 0;padding:.1em 0;padding-inline-start:1.1em;border-inline-start:var(--blockquote-border-thickness) solid var(--blockquote-border-color);color:var(--blockquote-color);background:var(--blockquote-background-color);font-style:var(--blockquote-font-style)}
 :where(#doc,#peek) code{font:var(--code-size)/1.55 var(--font-monospace);color:var(--code-normal);background:var(--code-background);border-radius:4px;padding:.12em .34em;word-break:normal}
 :where(#doc,#peek) pre{position:relative;margin:1em 0;padding:.85em 1em;background:var(--code-background);border:var(--code-border-width) solid var(--code-border-color);border-radius:var(--code-radius);font-size:1em;tab-size:var(--indent-size)}
@@ -168,7 +171,7 @@ pre:hover>.mv-copy,.mv-copy:focus-visible{opacity:1}.mv-copy:hover{color:var(--i
 .mv-big{padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
 /* On paper there is only the note, all of it, on white. */
 @media print{
-#side,#aside,#top,#tabs,#findbar,#palette,#peek,#menu,#zoom,#ask,#looks,#cover,#above,#below,.mv-copy,.collapse-indicator,.mv-props:not([open]),#doc audio{display:none!important}
+#side,#aside,#top,#tabs,#findbar,#palette,#peek,#menu,#zoom,#ask,#looks,#cover,#above,#below,.mv-copy,.collapse-indicator,.mv-props:not([open]),#doc audio,.mv-big{display:none!important}
 #doc .markdown-preview-sizer>:first-child,#doc .markdown-preview-sizer>:first-child>:first-child{margin-top:0!important}
 html,body,main,#scroll{display:block!important;height:auto!important;overflow:visible!important;contain:none!important;background:#fff!important}
 #doc{padding:0!important;margin:0!important;max-width:none!important;background:none!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}

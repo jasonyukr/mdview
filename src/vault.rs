@@ -146,7 +146,7 @@ fn parse_query(q: &str) -> Vec<(bool, Term)> {
 
 /// `#tags` in the text and `tags:` in the properties, without the `#`.
 pub fn tags(text: &str) -> Vec<String> {
-    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)#([\p{L}\p{M}\p{N}_/\-]+)").unwrap());
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)#((?:[\p{L}\p{N}_/\-]|[\p{S}&&[^\x00-\x7f]])(?:[\p{L}\p{M}\p{N}_/\-\x{200d}]|[\p{S}&&[^\x00-\x7f]])*)").unwrap());
     static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^tags?:[ \t]*(.*(?:\n[ \t]*-[ \t].*)*)").unwrap());
     let (mut out, mut fence) = (vec![], None);
     let mut body = text;
@@ -189,8 +189,8 @@ pub fn media(p: &str) -> Option<&'static str> {
     Some(match p.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "heic" | "heif" | "tif" | "tiff" => "image",
         "pdf" => "pdf",
-        "mp4" | "mov" | "webm" | "m4v" | "ogv" => "video",
-        "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" => "audio",
+        "mp4" | "mov" | "webm" | "m4v" | "ogv" | "mkv" => "video",
+        "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" | "3gp" => "audio",
         _ => return None,
     })
 }
