@@ -20,6 +20,8 @@ It opens the last vault, or Obsidian's most recent one; `mdview <folder or note>
 Files opened from Finder or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser.
 PDFs, images, audio and video appear in the sidebar too and open inside the app; `![[file.pdf#page=3]]` embeds a PDF.
 
+Very long notes stay smooth because only the part near the screen is drawn. Notes styled with CSS counters or columns are always drawn whole, since they need every block.
+
 ⌘P exports a note to a single HTML file and ⇧⌘P to PDF. The PDF is always light, with everything unfolded. The HTML keeps the current look and contains all it shows: styles, pictures (also those from the web), audio, video and PDFs, and if you want an outline on the right. For both you can choose whether your CSS snippets apply. In both, links to other notes become plain text. On Linux, Ctrl+Shift+P opens the print dialog, which can save a PDF.
 
 Search takes several words, `"exact phrases"`, `path:`, `file:`, `tag:` and `-not`. Hovering over a link previews the note or section it leads to.

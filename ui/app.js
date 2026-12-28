@@ -39,6 +39,8 @@ function restyle(o) {
   document.querySelectorAll('style.snippet').forEach(e => e.remove());
   for (const css of ob.css || []) document.head.append(el('style', 'snippet', css));
   drawIcons(true);
+  // Which blocks may be left out depends on the styles, and so does the height of each.
+  if (cur && !exporting && !settling) { whole(); grow(); }
 }
 function toHsl(hex) {
   const m = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex || ''); if (!m) return null;
@@ -59,6 +61,7 @@ function look() {
   document.body.classList.toggle('themed', !!ob.themed);
   document.body.classList.toggle('noside', !sideOn());
   document.body.classList.toggle('noaside', !ui.aside);
+  regrowSoon();
 }
 dark.addEventListener('change', () => { look(); recolour(); });
 
@@ -140,15 +143,19 @@ async function show(path, {anchor, y = 0, keep} = {}) {
   const sizer = el('div', 'markdown-preview-sizer markdown-preview-section');
   sizer.innerHTML = d.html; doc.replaceChildren(sizer);
   prepare(doc, d); folded = foldsOf(); hiding = false; fold(); drawIcons();
+  near();
   $('words').textContent = d.words.toLocaleString() + ' words';
   ui.last[tab.space.root] = d.path;
   frame(keep);
   const back = y > 0 && !keep;
   sc.style.overflowAnchor = back ? 'none' : '';
   sc.scrollTop = y;
+  // A position measured with all pictures in place needs them above it first; `settle` sees to that.
+  settling = back && d.chunks > 1 && !!sizer.querySelector('img:not([width])');
+  if (!settling) grow();
   loading = rest(d, n);
   if (anchor || y) { await jump(anchor, y, n); }
-  if (back && n === seq) settle(y, n);
+  if (back && n === seq) settle(y, n).then(() => { if (n === seq && settling) { settling = false; grow(); } });
   if (!$('findbar').hidden) find(false);
 }
 /** Everything around the content: title, tab, outline, backlinks, sidebar. */
@@ -161,7 +168,7 @@ function frame(keep) {
 /** Shows an attachment instead of a note. */
 function view(path, keep) {
   const kind = tab.space.media[path], e = el({image: 'img', pdf: 'iframe'}[kind] || kind);
-  cur = {path, embeds: []}; toc = [];
+  cur = {path, embeds: []}; toc = []; near();
   // The number makes an edited file load again.
   e.src = `/file/${tab.space.id}/${path.split('/').map(E).join('/')}?${seq}`;
   if (kind === 'pdf') e.title = title(path); else if (kind === 'image') e.alt = title(path); else e.controls = true;
@@ -171,9 +178,10 @@ function view(path, keep) {
 // Images of unknown size grow after a saved position is set. The browser would move the page along
 // with them, although the position was measured with the images in place. So scroll anchoring
 // stays off until those above the position have loaded.
+let settling = false;
 async function settle(y, n) {
   const end = sc.getBoundingClientRect().bottom, from = sc.scrollTop;
-  const late = [...doc.querySelectorAll('img:not([width])')].filter(i => !i.complete && i.getBoundingClientRect().top < end);
+  const late = [...doc.querySelectorAll('img:not([width])')].filter(i => !i.complete && !i.closest('.mv-far') && i.getBoundingClientRect().top < end);
   const done = Promise.all(late.map(i => new Promise(r => {
     i.addEventListener('load', r); i.addEventListener('error', r); i.loading = 'eager';
   })));
@@ -182,6 +190,97 @@ async function settle(y, n) {
   if (sc.scrollTop === from && from < y) sc.scrollTop = y;
   requestAnimationFrame(() => { if (n === seq) sc.style.overflowAnchor = ''; });
 }
+// ---------- long notes
+// WebKit goes through every box of a page for each step of scrolling. So in a long note the blocks
+// far from the screen are left out of the drawing with `display: none`, and spacers outside the note
+// take up their room; padding on the note itself would make WebKit look at every block again. They stay in the document: find, links and CSS selectors do not notice.
+const GROUP = 30, LONG = 600;
+const above = $('above'), below = $('below');
+let far = null; // {z, groups: [{els, h, inner}], a, b, lead, trail}: groups a to b are drawn; h reaches to the
+// next group, lead and trail are the space before the first and after the last
+const space = (a, b) => { above.style.height = a + 'px'; below.style.height = b + 'px'; };
+const near = () => { far = null; space(0, 0); };
+/** Hidden blocks do not count, and columns do not stack, so notes styled with either are drawn whole. */
+const oddCss = () => [...document.querySelectorAll('style.snippet'), ...doc.querySelectorAll('style')].some(s => /counter-(increment|set|reset)|column-count|columns\s*:/i.test(s.textContent));
+const boxes = g => { let f, l; for (const e of g.els) if (e.getClientRects().length) { f ||= e; l = e; } return f && {top: f.getBoundingClientRect().top, end: l.getBoundingClientRect().bottom}; };
+const reveal_ = (g, on) => { for (const e of g.els) e.classList.toggle('mv-far', !on); };
+const chosen = () => { const s = getSelection(); return !s.isCollapsed && doc.contains(s.anchorNode); };
+/** Measures groups `i` and up, which must all be drawn. */
+function measure(i) {
+  const {z, groups} = far, all = groups.slice(i).map(boxes);
+  let next = z.getBoundingClientRect().bottom;
+  far.trail = doc.getBoundingClientRect().bottom - next;
+  for (let k = all.length - 1; k >= 0; k--) {
+    const g = groups[i + k], b = all[k]; g.h = b ? next - b.top : 0; g.inner = b ? b.end - b.top : 0; if (b) next = b.top;
+  }
+  if (!i) far.lead = next - doc.getBoundingClientRect().top;
+}
+/** Takes in blocks that were added to the note. */
+function grow() {
+  const z = doc.firstChild;
+  if (!far) {
+    if (z.children.length < LONG || exporting || oddCss()) return;
+    far = {z, groups: [], a: 0, b: 0, n: 0};
+  }
+  const {groups} = far, from = Math.max(0, groups.length - 1), els = [...z.children].slice(far.n); if (!els.length) return;
+  // The old last group ends where the new blocks begin, so it has to be drawn for a moment.
+  if (groups.length && far.b < groups.length) reveal_(groups[from], true);
+  far.n += els.length; const old = groups.length;
+  for (let i = 0; i < els.length; i += GROUP) groups.push({els: els.slice(i, i + GROUP)});
+  measure(from);
+  if (old && far.b < old) { reveal_(groups[from], false); for (const g of groups.slice(old)) reveal_(g, false); } else far.b = groups.length;
+  place(true);
+}
+/** Draws the groups around the screen and no others. */
+function place(force) {
+  if (!far) return;
+  const {groups} = far, view = sc.getBoundingClientRect(), room = Math.max(1500, 1.5 * view.height);
+  // Pictures, diagrams and folded parts change the height of what is drawn.
+  const now = []; for (let i = far.a; i < far.b; i++) { const g = groups[i], b = now[i] = boxes(g), n = b ? b.end - b.top : 0; g.h += n - g.inner; g.inner = n; }
+  const tops = [0]; for (const g of groups) tops.push(tops.at(-1) + g.h);
+  const y = view.top - above.getBoundingClientRect().top - far.lead;
+  let a = 0, b; while (a < groups.length - 1 && tops[a + 1] < y - room) a++;
+  b = a + 1; while (b < groups.length && tops[b] < y + view.height + room) b++;
+  // Selected text must stay drawn to stay selected.
+  if (chosen()) { a = Math.min(a, far.a); b = Math.max(b, far.b); }
+  // Move only when a fair amount is due, not for every group.
+  if (!force && a >= far.a && b <= far.b && a - far.a < 3 && far.b - b < 3) return;
+  let hold; for (let i = Math.max(a, far.a); i < Math.min(b, far.b); i++) if (now[i]?.end > view.top) { hold = i; break; }
+  for (let i = far.a; i < far.b; i++) if (i < a || i >= b) reveal_(groups[i], false);
+  for (let i = a; i < b; i++) if (i < far.a || i >= far.b) reveal_(groups[i], true);
+  far.a = a; far.b = b;
+  // The margin of the first block has nothing above it to merge with now, so its place is measured.
+  const first = boxes(groups[a]), lead = first && a ? first.top - doc.getBoundingClientRect().top - far.lead : 0;
+  const up = Math.max(0, tops[a] - lead);
+  space(up, b < groups.length ? Math.max(0, far.lead + tops.at(-1) + far.trail - up - doc.getBoundingClientRect().height) : 0);
+  const moved = hold != null && boxes(groups[hold])?.top - now[hold].top;
+  if (Math.abs(moved) > .5) sc.scrollTop += moved;
+}
+/** Draws everything, as if the note were short. */
+function whole() {
+  if (!far) return;
+  const view = sc.getBoundingClientRect().top, {groups} = far; let e, y;
+  for (let i = far.a; i < far.b && !e; i++) e = groups[i].els.find(e => e.getBoundingClientRect().bottom > view); y = e?.getBoundingClientRect().top;
+  near(); for (const g of groups) reveal_(g, true);
+  if (e) sc.scrollTop += e.getBoundingClientRect().top - y;
+}
+/** Starts over after something that can change the height of any block. */
+const regrow = () => { if (far) { whole(); grow(); } };
+let regrowT; const regrowSoon = () => { clearTimeout(regrowT); if (far) regrowT = setTimeout(regrow, 150); };
+const groupOf = e => { if (!far) return -1; const b = e?.closest?.('.markdown-preview-sizer>*'); return b ? far.groups.findIndex(g => g.els.includes(b)) : -1; };
+/** Gets the surroundings of `e` drawn, so that it has a position to scroll to. */
+function approach(e) {
+  if (!e?.closest?.('.mv-far')) return;
+  const i = groupOf(e); if (i < 0) return;
+  let y = 0; for (let k = 0; k < i; k++) y += far.groups[k].h;
+  sc.scrollTop += above.getBoundingClientRect().top + far.lead + y - sc.getBoundingClientRect().top; place(true);
+}
+sc.addEventListener('scroll', () => place(), {passive: true});
+{ let w = 0; new ResizeObserver(() => { if (w !== (w = sc.clientWidth)) regrowSoon(); else place(); }).observe(sc); }
+// "Select all" takes the text that is drawn; it is announced on the page itself, a selection by mouse on the text.
+document.addEventListener('selectstart', e => { if (e.target === document || e.target === document.body || e.target === root) whole(); });
+document.addEventListener('selectionchange', () => { if (!far && !exporting && doc.firstChild?.children?.length >= LONG && !chosen()) regrowT = setTimeout(() => { if (!far && !chosen()) grow(); }, 300); });
+
 // ---------- folding headings and lists
 const folds = new Map(); // note -> ids of its folded headings, while the app runs
 let folded = new Set(), hiding = false;
@@ -208,7 +307,7 @@ function unfold(e) {
   for (let p = w.previousElementSibling; p && level > 1; p = p.previousElementSibling) {
     const h = headOf(p); if (h && +h.tagName[1] < level) { level = +h.tagName[1]; folded.delete(h.id); }
   }
-  fold();
+  fold(); regrow();
 }
 const arrow = kind => {
   const e = el('span', kind + '-collapse-indicator collapse-indicator collapse-icon');
@@ -219,8 +318,9 @@ const arrow = kind => {
 const icons = new Map();
 const icon = n => { if (!icons.has(n)) icons.set(n, fetch('/api/icon?n=' + E(n)).then(r => r.ok ? r.text() : '')); return icons.get(n); };
 /** Draws the icon each callout's `--callout-icon` names: a Lucide name, or an SVG as in Obsidian. */
-async function drawIcons(again) {
-  const all = [...doc.querySelectorAll(again ? '.callout' : '.callout:not([data-iconed])')];
+async function drawIcons(again, within = [doc]) {
+  const which = again ? '.callout' : '.callout:not([data-iconed])';
+  const all = within.flatMap(e => [...(e.matches(which) ? [e] : []), ...e.querySelectorAll(which)]);
   const want = all.map(c => { c.dataset.iconed = ''; return getComputedStyle(c).getPropertyValue('--callout-icon').trim().replace(/^(["'])([^]*)\1$/, '$2'); });
   const svg = (n, s) => `<svg class="svg-icon ${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${s}</svg>`;
   await Promise.all(all.map(async (c, i) => {
@@ -234,12 +334,16 @@ async function drawIcons(again) {
 }
 doc.addEventListener('toggle', e => { if (e.target.matches('details.callout')) e.target.classList.toggle('is-collapsed', !e.target.open); }, true);
 async function rest(d, n) {
+  let shown = performance.now();
   for (let i = 1; i < d.chunks; i++) {
     const html = await (await fetch(`/api/chunk?doc=${d.doc}&i=${i}`)).text();
     if (n !== seq) return;
     const t = document.createElement('template'); t.innerHTML = html;
-    prepare(t.content, d); doc.firstChild.append(t.content); fold(); drawIcons();
-    await new Promise(r => setTimeout(r));
+    prepare(t.content, d); const added = [...t.content.children];
+    doc.firstChild.append(t.content); fold(); drawIcons(false, added);
+    if (!settling) grow();
+    // Now and then the screen and the keyboard get their turn.
+    if (performance.now() - shown > 40) { await new Promise(r => setTimeout(r)); if (n !== seq) return; shown = performance.now(); }
   }
   spy();
   if (d.chunks > 1 && !$('findbar').hidden) find(!ranges.length);
@@ -249,7 +353,7 @@ async function jump(anchor, y, n) {
     let e = document.getElementById(anchor);
     if (!e) { await loading; if (n !== seq) return; e = document.getElementById(anchor); }
     for (let p = e; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
-    unfold(e); e?.scrollIntoView({block: 'start'});
+    unfold(e); approach(e); e?.scrollIntoView({block: 'start'});
   } else if (sc.scrollTop < y - 1) { await loading; if (n === seq) sc.scrollTop = y; }
 }
 const seen = new IntersectionObserver(es => {
@@ -417,11 +521,14 @@ function spy() {
   if (!toc.length || !ui.aside) return;
   // Binary search: headings are in document order.
   // Those inside a folded part have no position.
+  const edge = far?.groups[far.a].els[0];
+  // Blocks that are not drawn are above or below those that are.
+  const top = e => !e.closest('.mv-far') ? e.getBoundingClientRect().top : e.compareDocumentPosition(edge) & Node.DOCUMENT_POSITION_FOLLOWING ? -Infinity : Infinity;
   const all = toc.map((h, i) => i), seen = hiding ? all.filter(i => !document.getElementById(toc[i].id)?.closest('.mv-folded')) : all;
   let lo = 0, hi = seen.length - 1, best = 0; const line = sc.getBoundingClientRect().top + 60;
   while (lo <= hi) {
     const m = (lo + hi) >> 1, e = document.getElementById(toc[seen[m]].id);
-    if (e && e.getBoundingClientRect().top <= line) { best = seen[m]; lo = m + 1; } else hi = m - 1;
+    if (e && top(e) <= line) { best = seen[m]; lo = m + 1; } else hi = m - 1;
   }
   const rows = $('toc').children, b = rows[best + 1];
   if (!b || b.classList.contains('on')) return;
@@ -453,7 +560,7 @@ doc.addEventListener('click', e => {
   if (f) {
     const h = f.parentElement;
     if (h.tagName === 'LI') h.classList.toggle('is-collapsed');
-    else { if (!folded.delete(h.id)) folded.add(h.id); hiding = true; fold(); }
+    else { if (!folded.delete(h.id)) folded.add(h.id); hiding = true; fold(); regrow(); }
     return spy();
   }
   const a = e.target.closest('a');
@@ -588,7 +695,7 @@ function focusHit(scroll) {
   if (canPaint) { const h = new Highlight(r); h.priority = 1; CSS.highlights.set('cur', h); }
   else if (scroll) { getSelection().removeAllRanges(); getSelection().addRange(r); }
   if (!scroll) return;
-  unfold(r.startContainer.parentElement);
+  unfold(r.startContainer.parentElement); approach(r.startContainer.parentElement);
   for (let p = r.startContainer.parentElement; p && p !== doc; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
   const box = sc.getBoundingClientRect(); let b = r.getBoundingClientRect();
   if (!b.height) { r.startContainer.parentElement.scrollIntoView({block: 'center'}); b = r.getBoundingClientRect(); }
@@ -748,6 +855,7 @@ function standalone() {
 
   note.querySelectorAll('script,link,meta,base,.mv-copy,.collapse-indicator').forEach(e => e.remove());
   note.querySelectorAll('.is-collapsed,.mv-folded').forEach(e => e.classList.remove('is-collapsed', 'mv-folded'));
+  note.querySelectorAll('.mv-far').forEach(e => e.classList.remove('mv-far'));
   for (const s of note.querySelectorAll('style')) s.textContent = ownCss(s.textContent, embed);
   for (const e of note.querySelectorAll('*')) {
     const link = e.localName === 'a';
@@ -827,7 +935,7 @@ if (!root.classList.contains('mac')) {
 }
 
 function blank(msg, body) {
-  cur = null; toc = []; const d = el('div', 'mv-empty'); d.append(el('h2', '', msg), ...(body || []));
+  cur = null; toc = []; near(); const d = el('div', 'mv-empty'); d.append(el('h2', '', msg), ...(body || []));
   doc.replaceChildren(d); $('toc').replaceChildren(); $('back-links').replaceChildren(); $('crumb').textContent = ''; $('words').textContent = '';
 }
 // Excluded files come last, as in Obsidian.
@@ -863,7 +971,7 @@ window.app = {
         const to = outward(a)?.replace(/^#.*/, ''); exporting.links.push([a, a.getAttribute('href')]);
         if (to) a.setAttribute('href', to); else a.removeAttribute('href');
       }
-      exporting.old = forPaper();
+      exporting.old = forPaper(); whole();
       await later(100); ipc('print');
     } catch (e) { report(e.stack || e); app.exported('The note could not be exported'); }
   },
@@ -875,7 +983,7 @@ window.app = {
     if (x.off.length) { for (const s of x.off) s.disabled = false; drawIcons(true); }
     for (const [a, to] of x.links) if (to == null) a.removeAttribute('href'); else a.setAttribute('href', to);
     if (x.light) { look(); recolour(); }
-    sc.scrollTop = x.y;
+    grow(); sc.scrollTop = x.y;
   },
   async restyle() {
     // A loose note borrows another vault's look, so every open space may be affected.

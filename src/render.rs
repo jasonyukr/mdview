@@ -19,6 +19,8 @@ use syntect::util::LinesWithEndings;
 use yaml_rust2::{Yaml, YamlLoader};
 
 const PATH: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.');
+/// The page shows the first chunk at once and adds the others after it.
+const FIRST_CHUNK: usize = 30_000;
 const CHUNK: usize = 120_000;
 const QUOTE_DIV: &str = "<div class=el-blockquote>";
 const MAX_EMBED_DEPTH: usize = 5;
@@ -659,7 +661,7 @@ impl Renderer<'_> {
                 if std::mem::take(&mut wrapped) {
                     self.out.push_str("</div>");
                 }
-                if self.top() && saved.is_empty() && self.out.len() > CHUNK {
+                if self.top() && saved.is_empty() && self.out.len() > if self.doc.chunks.is_empty() { FIRST_CHUNK } else { CHUNK } {
                     self.doc.chunks.push(std::mem::take(&mut self.out));
                 }
             }

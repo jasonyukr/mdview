@@ -160,6 +160,34 @@ fn drops() {
     run(&t, "drop", &[t.path("v/One.md")], |_| {});
 }
 
+/// A note long enough that only the blocks near the screen are drawn.
+#[test]
+fn long_notes() {
+    let t = empty();
+    t.write("v/.obsidian/app.json", "{}");
+    let part = |i: usize| {
+        let more = match i % 3 {
+            0 => format!("| a | b |\n|--|--|\n| {i} | cell |\n"),
+            1 => format!("```rust\nfn f{i}() {{}}\n```\n"),
+            _ => format!("> [!note]- Callout {i}\n> inside {i}\n"),
+        };
+        format!("## Part {i}\n\nText of part {i} with a [[#Part 3|link]].\n\n- one\n  - two\n\n{more}\n")
+    };
+    let text: String = (0..900).map(part).collect();
+    t.write("v/Long.md", &text);
+    t.write("v/Pictures.md", &format!("{}{text}", "![[pic.svg]]\n\n".repeat(5)));
+    t.write("v/pic.svg", PIC);
+    t.write("v/Short.md", "short [[Long#Part 700]]\n");
+    run(&t, "long", &[t.path("v/Long.md")], |s| match s {
+        "edit" => t.write("v/Long.md", &format!("{text}\nEDITED\n")),
+        "counters" => {
+            t.write("v/.obsidian/snippets/n.css", "h2{counter-increment:part}");
+            t.write("v/.obsidian/appearance.json", r#"{"enabledCssSnippets":["n"]}"#);
+        }
+        s => panic!("unknown step {s}"),
+    });
+}
+
 /// Exports a note that has one of everything, then looks at the files. `MDVIEW_KEEP=<folder>` keeps them.
 #[test]
 fn exports() {

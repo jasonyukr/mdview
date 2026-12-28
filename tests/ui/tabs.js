@@ -1,5 +1,7 @@
 test(async () => {
   await until('opens the given note with no tab bar', () => shows('One.md') && tabs.length === 1 && $('tabs').hidden);
+  // A picture that comes in later would move the page along.
+  await until('picture is there', () => { const i = doc.querySelector('img'); return i.complete && i.offsetHeight > 0; });
   sc.scrollTop = 700; await wait(50);
   click(link('Two.md'), meta);
   await until('modifier-click opens a tab beside', () => names() === 'One.md *Two.md' && shows('Two.md') && sc.scrollTop === 0);
