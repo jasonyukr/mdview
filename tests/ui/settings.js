@@ -58,6 +58,9 @@ test(async () => {
   await until('code wraps', () => wide() <= 0 && pre.querySelector('.ck').getBoundingClientRect().height > 60);
   doc.style.setProperty('--code-white-space', 'pre'); await until('or scrolls', () => wide() > 999); doc.style.removeProperty('--code-white-space'); pre.remove();
   await until('sizes of the default theme', () => css('p', 'lineHeight') === '21px' && css('p', 'marginTop') === '16px' && Math.abs(parseFloat(css('h1:not(.inline-title)', 'fontSize')) - 14 * 1.618) < .1);
+  // Marked lines, also where a coloured token runs over several of them.
+  const box = document.createElement('div'); box.innerHTML = '<pre data-hl="2,4-5,9"><code>one\n<i>two\nthree\nfour</i>\nfive\n</code></pre>'; doc.append(box); prepare(box, {});
+  await until('marks lines of code', () => [...box.querySelectorAll('.mv-hl')].map(m => m.textContent).join('|') === 'two\n|four\nfive\n' && box.querySelector('code').textContent === 'one\ntwo\nthree\nfour\nfive\n' && box.querySelectorAll('.mv-hl')[1].querySelector('i').textContent === 'four'); box.remove();
   const cell = document.createElement('table'); cell.innerHTML = '<tr><td>x</td></tr>'; doc.append(cell);
   const sides = () => ['Top', 'Right', 'Bottom', 'Left'].map(k => getComputedStyle(cell.querySelector('td'))[`border${k}Style`]).join(' ');
   await until('lines around table cells', () => sides() === 'solid solid solid solid');

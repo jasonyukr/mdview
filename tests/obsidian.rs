@@ -265,6 +265,19 @@ fn outline_leaves_out_quoted_headings() {
     assert_eq!(toc("# a\n> ## b\n\n- # c\n\n## d"), ["a", "d"]);
 }
 #[test]
+fn marked_lines_of_code() {
+    has("```java hl:3,5-7\nx\n```", "<pre data-hl=\"3,5-7\" data-c=0 data-l=\"java\"");
+    has("```hl:2, 4\nx\n```", "<pre data-hl=\"2,4\"><code>x");
+    lacks("```java\nhl:3\n```", "data-hl");
+}
+#[test]
+fn footnotes_between_dollar_signs() {
+    lacks("a $//' 's/^[ab]*//' -e '/^$/ b", "mv-0");
+    lacks("a $//' 's/^[ab]*//' -e '/^$/ b", "badmath");
+    has("sed 's/^[ab]*//'", "sed 's/^[ab]*//'");
+    lacks("$HOME x[^1] $\n\n[^1]: n", "[^1]");
+}
+#[test]
 fn single_tildes_are_text() {
     has("5~10 and 20~30", "5~10 and 20~30");
     has("a ~b~ c", "a ~b~ c");
@@ -364,7 +377,7 @@ fn custom_tasks() {
 
 #[test]
 fn inline_footnotes() {
-    has("one^[see **this** and [[dir/b]]] two^[second]", "one<sup class=fn><a data-a=\"fn:1\" id=\"fnref:1\">1</a></sup> two<sup class=fn><a data-a=\"fn:2\"");
+    has("one^[see **this** and [[dir/b]]] two^[second]", "one<sup class=\"fn footnote-ref\"><a class=footnote-link data-a=\"fn:1\" id=\"fnref:1\">1</a></sup> two<sup class=\"fn footnote-ref\"><a class=footnote-link data-a=\"fn:2\"");
     has("one^[see **this** [[dir/b]]]", "<li id=\"fn:1\"><p>see <strong>this</strong> <a class=internal-link");
     has("`^[code]` and ^[", "<code>^[code]</code> and ^[");
 }

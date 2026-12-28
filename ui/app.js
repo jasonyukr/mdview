@@ -424,16 +424,34 @@ async function diagram(pre) {
 }
 /** Diagrams have their colours built in, so a switch between light and dark draws them again. */
 const recolour = () => { if (cur && doc.querySelector('.mermaid')) show(cur.path, {keep: true}); };
+/** Marks the lines of a code block that its `data-hl`, such as "3,5-7", asks for. */
+function markLines(pre) {
+  if (!pre.dataset.hl) return;
+  const code = pre.firstChild, text = code.textContent, starts = [0];
+  for (let i = text.indexOf('\n'); i >= 0 && i + 1 < text.length; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+  const at = (offset, end) => {
+    const w = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    for (let n, sum = 0; (n = w.nextNode()); sum += n.length) if (offset < sum + n.length || end && offset === sum + n.length) return [n, offset - sum];
+  };
+  for (const part of pre.dataset.hl.split(',')) {
+    const [a, b = a] = part.split('-').map(Number);
+    if (a < 1 || b < a || a > starts.length) continue;
+    const from = at(starts[a - 1]), to = at(starts[b] ?? text.length, true);
+    if (!from || !to) continue;
+    const r = document.createRange(), mark = el('span', 'mv-hl'); r.setStart(...from); r.setEnd(...to);
+    mark.append(r.extractContents()); r.insertNode(mark);
+  }
+}
 const paint = pre => pre._paint ||= draw(pre);
 async function draw(pre) {
   if (pre.dataset.l?.toLowerCase() === 'mermaid') return diagram(pre);
   const html = await (await fetch(`/api/code?doc=${pre._doc}&i=${pre.dataset.c}`)).text();
-  if (html && pre.isConnected) { pre.firstChild.innerHTML = html; if (!$('findbar').hidden) find(false); }
+  if (html && pre.isConnected) { pre.firstChild.innerHTML = html; markLines(pre); if (!$('findbar').hidden) find(false); }
 }
 function prepare(scope, d) {
   for (const p of scope.querySelectorAll('pre')) {
     if (p.dataset.c) { p._doc = d.doc; seen.observe(p); }
-    p.append(el('button', 'mv-copy copy-code-button', 'Copy'));
+    markLines(p); p.append(el('button', 'mv-copy copy-code-button', 'Copy'));
   }
   for (const l of scope.querySelectorAll('.task-list-item')) l.parentElement.classList.add('contains-task-list');
   for (const h of scope.querySelectorAll('[data-heading]')) h.prepend(arrow('heading'));

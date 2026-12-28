@@ -47,6 +47,7 @@ re!(BRACED_NAME, r"^\{[A-Za-z_][\w.\[\]]+\}");
 re!(BRACES, r"[_^]\{[^{}]*\}");
 re!(LONG_NAME, r"[A-Za-z]{3,}|_[A-Za-z]{2,}|[A-Za-z]{2,}_");
 re!(TASK, r"^\[([^\]\n])\] ");
+re!(CODE_LINES, r"(?:^|\s)hl:\s*(\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*)");
 re!(IMG_SIZE, r"^\s*(\d+)(?:x(\d+))?\s*$");
 
 #[derive(Serialize)]
@@ -208,7 +209,8 @@ fn inline_footnotes(src: &str) -> Cow<'_, str> {
     }
     let (mut out, mut defs, mut last) = (String::with_capacity(src.len()), String::new(), 0);
     for (i, p) in outside_code(src, "^[", false).into_iter().enumerate() {
-        if p < last || src[..p].ends_with('\\') {
+        // After a slash it is part of a regular expression, as in `s/^[ab]*//`.
+        if p < last || src[..p].ends_with(['\\', '/']) {
             continue;
         }
         let body = &src[p + 2..];
@@ -243,7 +245,7 @@ fn like_obsidian(src: &str) -> Cow<'_, str> {
     let mut src = Cow::Borrowed(src);
     // A change may turn the text after it into something else, but hardly ever more than once.
     for _ in 0..4 {
-        if !src.contains('*') && !src.contains("~~") && !src.lines().any(is_mark) {
+        if !src.contains('*') && !src.contains("~~") && !src.contains('$') && !src.lines().any(is_mark) {
             break;
         }
         let mut edits = edits(&src);
@@ -293,6 +295,8 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
                 }
             }
             Event::Text(t) if !code && matches!(&**t, "+" | "-" | "*") && empty_item(src, r.start) => edits.push((r.end..r.end, format!(" {JOINT}"))),
+            // A formula cannot hold a footnote; between two prices it would show the footnote's source.
+            Event::InlineMath(t) if (t.contains("[^") || t.contains("^[")) && !is_formula(t) => edits.push((r.start..r.start, "\\".to_owned())),
             Event::Text(_) if !code => {
                 let [strong, em, del] = open.last_mut().unwrap();
                 bold(src, r.clone(), strong, &mut edits);
@@ -472,7 +476,7 @@ fn is_formula(t: &str) -> bool {
     if t.chars().any(|c| c.is_alphabetic() && !c.is_ascii() && !('\u{370}'..='\u{3ff}').contains(&c)) {
         return false;
     }
-    if t.contains(['\n', '"', '`', '#', ';', '@', '?', '&', '\u{a0}']) || t.ends_with(['/', ':', ',', '-', '=', '|', '.', '(', '[', '<', '+']) {
+    if t.contains("//") || t.contains(['\n', '"', '`', '#', ';', '@', '?', '&', '\u{a0}']) || t.ends_with(['/', ':', ',', '-', '=', '|', '.', '(', '[', '<', '+']) {
         return false;
     }
     // Words are fine inside braces, as in `x_{max}`, unless the braces come first, as in `${VAR}/`.
@@ -717,11 +721,11 @@ impl Renderer<'_> {
                                 }
                             }
                             depth -= 1;
-                            let lang = match &kind {
-                                CodeBlockKind::Fenced(l) => l.split([' ', ',', '{', ':']).next().unwrap_or(""),
-                                CodeBlockKind::Indented => "",
-                            };
-                            self.code_block(lang, code);
+                            let info = if let CodeBlockKind::Fenced(l) = &kind { &**l } else { "" };
+                            let lang = info.split([' ', ',', '{', ':']).next().unwrap_or("");
+                            // The Codeblock Customizer plugin marks lines with "hl:3,5-7".
+                            let marked = CODE_LINES.captures(info).map(|c| c[1].replace(char::is_whitespace, ""));
+                            self.code_block(if lang == "hl" { "" } else { lang }, marked, code);
                         }
                         Tag::HtmlBlock => {
                             let mut html = String::new();
@@ -887,7 +891,7 @@ impl Renderer<'_> {
                         refs.push(name.to_string());
                         refs.len() - 1
                     }) + 1;
-                    let _ = write!(self.out, "<sup class=fn><a data-a=\"fn:{n}\" id=\"fnref:{n}\">{n}</a></sup>");
+                    let _ = write!(self.out, "<sup class=\"fn footnote-ref\"><a class=footnote-link data-a=\"fn:{n}\" id=\"fnref:{n}\">{n}</a></sup>");
                     boundary = false;
                 }
                 e => {
@@ -909,7 +913,7 @@ impl Renderer<'_> {
             for (i, r) in refs.iter().enumerate() {
                 let n = i + 1;
                 let body = notes.remove(r).unwrap_or_default();
-                let _ = write!(self.out, "<li id=\"fn:{n}\">{body}<a class=mv-back data-a=\"fnref:{n}\">↩</a></li>");
+                let _ = write!(self.out, "<li id=\"fn:{n}\">{body}<a class=\"mv-back footnote-backref footnote-link\" data-a=\"fnref:{n}\">↩</a></li>");
             }
             self.out.push_str("</ol></section></div>");
         }
@@ -1305,10 +1309,13 @@ impl Renderer<'_> {
         self.out.push_str(if details { "</div><div class=callout-fold></div></summary><div class=callout-content>" } else { "</div></div><div class=callout-content>" });
     }
 
-    fn code_block(&mut self, lang: &str, code: String) {
+    fn code_block(&mut self, lang: &str, marked: Option<String>, code: String) {
         let lang = if lang == "undefined" { "" } else { lang };
         let id = self.doc.code.len();
         self.out.push_str("<pre");
+        if let Some(m) = marked {
+            let _ = write!(self.out, " data-hl=\"{m}\"");
+        }
         if !lang.is_empty() {
             let _ = write!(self.out, " data-c={id} data-l=\"");
             esc(lang, &mut self.out);
