@@ -795,7 +795,7 @@ let asking = null; // "pdf" or "html" while the question is on screen
 /** Asks what the file should contain, if there is a choice. The answers are kept for the next time. */
 function ask(kind) {
   const o = tab.space.look, n = (o.css || []).length - (o.themed ? 1 : 0), outline = kind === 'html' && toc.length > 0;
-  const styled = o.themed || o.stock || ['theme', 'accentColor', 'baseFontSize', 'textFontFamily', 'monospaceFontFamily', 'interfaceFontFamily'].some(k => o[k]);
+  const styled = o.stock || ['theme', 'accentColor', 'baseFontSize', 'textFontFamily', 'monospaceFontFamily', 'interfaceFontFamily'].some(k => o[k]);
   if (!n && !outline && !styled) return ipc('export', kind, title(cur.path));
   asking = kind;
   $('ask-title').textContent = 'Export to ' + kind.toUpperCase(); $('ask-note').textContent = title(cur.path);

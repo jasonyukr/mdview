@@ -333,7 +333,7 @@ fn community_theme() {
     set(r#"{"cssTheme":"My Theme","enabledCssSnippets":["s"]}"#);
     let a = mdview::vault::appearance(&t.0);
     assert_eq!((&a["themed"], &a["css"]), (&true.into(), &vec!["a{}", "b{}"].into()));
-    assert_eq!(a["stock"], false);
+    assert_eq!(a["stock"], true);
     set(r#"{"cssTheme":"","enabledCssSnippets":["s"]}"#);
     let a = mdview::vault::appearance(&t.0);
     assert_eq!((&a["themed"], &a["stock"]), (&false.into(), &true.into()));

@@ -54,5 +54,9 @@ test(async () => {
   await until('default theme, dark', () => bg() === 'rgb(28, 28, 28)' && side() === 'rgb(40, 40, 40)' && css('p', 'color') === 'rgb(218, 218, 218)');
   ui.look = false; ui.theme = 'dark'; restyle(tab.space.look); await until('own colours without the look', () => bg() === 'rgb(23, 27, 29)');
   ui.look = true; ui.theme = null; restyle(tab.space.look); await until('and back', () => bg() === 'rgb(28, 28, 28)');
+  // A theme need not set every colour: the rest is Obsidian's, not the app's. Snippets may still colour the text.
+  outside('themes/T/theme.css body{--text-normal:#fff}'); outside('snippets/c.css body.theme-dark{color:#c3c8c6}');
+  looks({cssTheme: 'T', theme: 'obsidian', accentColor: '#8176d5', enabledCssSnippets: ['c']});
+  await until('a theme builds on the default one', () => document.body.classList.contains('themed') && bg() === 'rgb(28, 28, 28)' && side() === 'rgb(40, 40, 40)' && css('code', 'color') === 'rgb(255, 255, 255)' && css('p', 'color') === 'rgb(195, 200, 198)');
   looks({theme: 'moonstone'}); await until('default theme, light', () => bg() === 'rgb(255, 255, 255)' && side() === 'rgb(246, 246, 246)');
 });
