@@ -31,6 +31,11 @@ enum Msg {
     Title(String),
     PickFolder,
     Quit,
+    /// Close the window and all its tabs, so that the next launch starts without any.
+    Shut,
+    /// Click the window's close button.
+    #[cfg(feature = "ui-test")]
+    PressClose,
     Open(PathBuf),
     /// Launched again, perhaps with something to open.
     #[cfg(not(target_os = "macos"))]
@@ -101,6 +106,8 @@ struct App {
     target: Mutex<Option<PathBuf>>,
     /// A file dialog is open.
     asking: AtomicBool,
+    /// The window was closed with its tabs; what the page still reports about them is too late.
+    shut: AtomicBool,
     proxy: Mutex<EventLoopProxy<Msg>>,
 }
 
@@ -398,6 +405,14 @@ impl App {
         }
     }
 
+    /// Forgets the open tabs, as closing a browser window does.
+    fn shut(&self) {
+        self.save(|c| {
+            self.shut.store(true, Ordering::SeqCst);
+            c["tabs"] = json!({"active": 0, "list": []});
+        });
+    }
+
     fn save_window(&self, w: &Window) {
         if w.fullscreen().is_some() || w.is_minimized() {
             return;
@@ -550,6 +565,9 @@ impl App {
             "zoom" => self.send(Msg::Zoom),
             "title" => self.send(Msg::Title(arg.to_owned())),
             "quit" => self.send(Msg::Quit),
+            "shut" => self.send(Msg::Shut),
+            #[cfg(feature = "ui-test")]
+            "pressclose" => self.send(Msg::PressClose),
             "pick" => self.send(Msg::PickFolder),
             "vault" => self.open(Path::new(arg), true),
             "export" => self.send(Msg::Export(if arg == "pdf" { "pdf" } else { "html" }, m["value"].as_str().unwrap_or("Note").to_owned())),
@@ -570,7 +588,11 @@ impl App {
                 dragged(e).into_iter().for_each(|m| self.send(m));
             }
             "close" => self.close(space),
-            "tabs" => self.save(|c| c["tabs"] = m["value"].clone()),
+            "tabs" => self.save(|c| {
+                if !self.shut.load(Ordering::SeqCst) {
+                    c["tabs"] = m["value"].clone();
+                }
+            }),
             "ui" => self.save(|c| c["ui"] = m["value"].clone()),
             "url" => {
                 let scheme = arg.split(':').next().unwrap_or("").to_ascii_lowercase();
@@ -726,6 +748,8 @@ enum Start {
     Path(PathBuf),
     /// The saved tabs, beginning with the one that was in front.
     Tabs(usize),
+    /// A vault with an empty tab, after the window was closed.
+    Empty(PathBuf),
 }
 
 /// Saved tabs whose note still exists, and which of them was in front.
@@ -902,7 +926,10 @@ fn main() {
         Some(Start::Tabs(front))
     } else {
         let last = config["vault"].as_str().map(PathBuf::from).filter(|p| p.is_dir());
-        last.or_else(|| obsidian_vaults().first().map(PathBuf::from)).map(Start::Path)
+        let vault = last.or_else(|| obsidian_vaults().first().map(PathBuf::from));
+        // Not when the notes of the saved tabs are just gone, nor on the very first launch.
+        let none = config["tabs"]["list"].as_array().is_some_and(Vec::is_empty);
+        vault.map(if none { Start::Empty } else { Start::Path })
     };
     let app = Arc::new(App {
         spaces: Mutex::default(),
@@ -917,6 +944,7 @@ fn main() {
         config_path,
         target: Mutex::default(),
         asking: AtomicBool::new(false),
+        shut: AtomicBool::new(false),
         nonce: seed.iter().map(|b| format!("{b:02x}")).collect(),
         proxy: Mutex::new(proxy.clone()),
     });
@@ -926,6 +954,10 @@ fn main() {
     let mut fallback = first;
     let begin = |app: &Arc<App>, s: Start| match s {
         Start::Path(p) => app.open(&p, false),
+        Start::Empty(p) => {
+            let space = p.canonicalize().ok().map(|p| app.space_for(&p).0);
+            app.request(space.map(|s| json!({"space": s.id, "empty": true})));
+        }
         Start::Tabs(front) => app.request(Some(json!({"restore": front}))),
     };
     if std::env::args_os().len() > 1 || !cfg!(target_os = "macos") {
@@ -1033,7 +1065,10 @@ fn main() {
                 *flow = ControlFlow::WaitUntil(t);
             }
             Event::NewEvents(StartCause::Init) => {}
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                app.shut();
+                *flow = ControlFlow::Exit;
+            }
             #[cfg(target_os = "macos")]
             Event::Opened { urls } => {
                 for p in urls.iter().filter_map(|u| u.to_file_path().ok()) {
@@ -1060,6 +1095,24 @@ fn main() {
                 }
                 Msg::Ready => {}
                 Msg::Quit => *flow = ControlFlow::Exit,
+                Msg::Shut => {
+                    app.shut();
+                    *flow = ControlFlow::Exit;
+                }
+                #[cfg(all(feature = "ui-test", target_os = "macos"))]
+                Msg::PressClose => {
+                    use tao::platform::macos::WindowExtMacOS;
+                    let w = window.ns_window().cast::<objc2::runtime::AnyObject>();
+                    let none: Option<&objc2::runtime::AnyObject> = None;
+                    // SAFETY: the window is alive, and this is the main thread.
+                    unsafe { objc2::msg_send![&*w, performClose: none] }
+                }
+                #[cfg(all(feature = "ui-test", not(target_os = "macos")))]
+                Msg::PressClose => {
+                    use gtk::prelude::GtkWindowExt;
+                    use tao::platform::unix::WindowExtUnix;
+                    window.gtk_window().close();
+                }
                 Msg::Js(s) => {
                     let _ = webview.evaluate_script(&format!("window.app&&{s}"));
                 }

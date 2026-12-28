@@ -94,13 +94,14 @@ fn run(t: &Tmp, script: &str, args: &[PathBuf], outside: impl Fn(&str)) -> Vec<S
         }
         log.push(line.to_owned());
         // A script that does not even parse never gets to DONE.
+        // "STEP ends" announces that the script makes the app end; if it fails to, a FAIL follows.
         if line == "DONE" || line.starts_with("SyntaxError") {
             break;
         }
     }
     let odd = |l: &&String| !["PASS ", "STEP ", "SHOWS ", "OPEN ", "REVEAL ", "DONE"].iter().any(|p| l.starts_with(p));
     let bad: Vec<_> = log.iter().filter(odd).collect();
-    assert!(bad.is_empty() && log.last().is_some_and(|l| l == "DONE"), "{bad:#?}\nfull log: {log:#?}");
+    assert!(bad.is_empty() && log.last().is_some_and(|l| l == "DONE" || l == "STEP ends"), "{bad:#?}\nfull log: {log:#?}");
     log
 }
 
@@ -306,6 +307,25 @@ fn tabs_come_back() {
     assert_eq!(rerun(&t, &["loose/Loose.md"]), "Two.md Beta.md One.md Three.md *Loose.md side=false y=0");
     t.write("state.json", "not json");
     assert_eq!(rerun(&t, &["loose/Loose.md"]), "*Loose.md side=false y=0");
+}
+
+/// The close button closes all tabs, as in a browser; quitting keeps them.
+#[test]
+fn closing_the_window() {
+    let t = sample();
+    let list: Vec<_> = ["v/One.md", "v/Two.md"].iter().map(|n| serde_json::json!({"path": t.path(n), "y": 0})).collect();
+    let state = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(t.path("state.json")).unwrap()).unwrap();
+    for (how, left) in [("quit", 2), ("pressclose", 0), ("shut", 0)] {
+        t.write("state.json", &serde_json::json!({"vault": t.path("v"), "tabs": {"active": 1, "list": list}}).to_string());
+        run(&t, &format!("close_{how}"), &[], |_| {});
+        assert_eq!(state()["tabs"]["list"].as_array().unwrap().len(), left, "{how}");
+    }
+    // The vault is there, but no note is open.
+    run(&t, "empty", &[], |_| {});
+    assert_eq!(state()["tabs"]["list"].as_array().unwrap().len(), 1);
+    // Files given at launch open alone.
+    t.write("state.json", &serde_json::json!({"vault": t.path("v"), "tabs": {"active": 0, "list": []}}).to_string());
+    assert_eq!(rerun(&t, &["v/Two.md"]), "*Two.md side=true y=0");
 }
 
 /// `MDVIEW_BENCH=<vault> cargo test --release --features ui-test --test ui -- --ignored --nocapture`

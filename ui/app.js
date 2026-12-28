@@ -495,7 +495,7 @@ function useSpace() {
 }
 function closeTab(t) {
   const i = tabs.indexOf(t); if (i < 0) return;
-  if (tabs.length === 1) return ipc('quit');
+  if (tabs.length === 1) return ipc('shut');
   tabs.splice(i, 1);
   if (t === tab) { tab = null; activate(tabs[Math.min(i, tabs.length - 1)]); } else drawTabs();
   release(t.space);
@@ -1102,6 +1102,7 @@ async function opens() {
       const old = tab.space;
       if (old !== s || o.note) { Object.assign(tab, {space: s, hist: [], at: -1, side: false}); cur = null; ++seq; useSpace(); look(); nav(); release(old); }
     } else await newTab(s);
+    if (o.empty) continue;
     const last = ui.last[s.root], p = o.note || (has(s, last) ? last : s.notes[0]);
     if (p && (o.note || !cur)) await go(p); else if (!cur) blank('No Markdown notes in this folder');
   }
