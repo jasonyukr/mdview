@@ -6,6 +6,7 @@ cargo build --release
 A=mdview.app/Contents
 mkdir -p $A/MacOS $A/Resources
 cp assets/icon.icns assets/document.icns $A/Resources/
+cp LICENSE assets/LICENSE-*.txt $A/Resources/
 cp target/release/mdview $A/MacOS/mdview
 cat > $A/Info.plist <<'P'
 <?xml version="1.0" encoding="UTF-8"?>

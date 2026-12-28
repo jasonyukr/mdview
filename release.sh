@@ -23,7 +23,7 @@ else
   D=mdview-$V-linux-$ARCH OUT=mdview-$V-linux-$ARCH.tar.gz
   rm -rf "dist/$D"
   mkdir -p "dist/$D/assets"
-  cp "${CARGO_TARGET_DIR:-target}/release/mdview" install-linux.sh README.md "dist/$D/"
+  cp "${CARGO_TARGET_DIR:-target}/release/mdview" install-linux.sh README.md LICENSE "dist/$D/"
   cp assets/icon.svg assets/LICENSE-*.txt "dist/$D/assets/"
   tar -C dist -czf "dist/$OUT" "$D"
   rm -r "dist/$D"

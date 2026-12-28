@@ -55,4 +55,5 @@ Not supported: plugins (Dataview etc.), Canvas, editing.
 ## Layout
 `src/vault.rs` index, links, search · `src/render.rs` Markdown to HTML · `src/export.rs` HTML export · `src/pdf.rs`, `src/pdf_linux.rs` PDF · `src/platform.rs` per-OS paths and file opening · `src/main.rs` window and local API · `ui/` interface
 
-Includes [Lucide](https://lucide.dev) icons (ISC) and [Mermaid](https://mermaid.js.org) (MIT); their licences are in `assets/`.
+## Licence
+mdview is under the [MIT licence](LICENSE). It includes [Lucide](https://lucide.dev) icons (ISC) and [Mermaid](https://mermaid.js.org) (MIT); their licences are in `assets/`.
