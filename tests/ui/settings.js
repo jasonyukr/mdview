@@ -61,6 +61,11 @@ test(async () => {
   // Marked lines, also where a coloured token runs over several of them.
   const box = document.createElement('div'); box.innerHTML = '<pre data-hl="2,4-5,9"><code>one\n<i>two\nthree\nfour</i>\nfive\n</code></pre>'; doc.append(box); prepare(box, {});
   await until('marks lines of code', () => [...box.querySelectorAll('.mv-hl')].map(m => m.textContent).join('|') === 'two\n|four\nfive\n' && box.querySelector('code').textContent === 'one\ntwo\nthree\nfour\nfive\n' && box.querySelectorAll('.mv-hl')[1].querySelector('i').textContent === 'four'); box.remove();
+  // Icons before names in the sidebar, once the plugin has some.
+  outside('community-plugins.json ["obsidian-icon-folder"]'); outside('plugins/obsidian-icon-folder/data.json {"settings":{},"b.md":"LiRocket","c.md":{"iconName":"★","iconColor":"#ff0000"}}');
+  const ic = p => tree.querySelector(`[data-n="${p}"]>.mv-icon`);
+  await until('icons in the sidebar', () => ic('b.md').querySelector('svg path') && ic('b.md').getBoundingClientRect().width > 14 && ic('c.md').textContent === '★' && getComputedStyle(ic('c.md')).color === 'rgb(255, 0, 0)' && !ic('a.md'));
+  outside('community-plugins.json []'); await until('and none without it', () => !tree.querySelector('.mv-icon')); await wait(300);
   // Line numbers follow the plugin until chosen in the app, and stay out of the text.
   const on = () => document.body.classList.contains('mv-nums'), padded = () => parseFloat(css('pre>code', 'paddingLeft')) > 20;
   await until('off without the plugin', () => !on() && !padded());

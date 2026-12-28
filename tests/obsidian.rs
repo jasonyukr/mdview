@@ -316,6 +316,29 @@ fn code_lines_are_numbered_as_the_plugin_does() {
     assert!(!read("[]", "{}").prefs.line_numbers);
 }
 #[test]
+fn sidebar_icons_of_the_iconize_plugin() {
+    let data = r##"{"settings":{"iconPacksPath":".obsidian/icons","iconColor":null},"A":"SiRust","B":"FabJava","C":{"iconName":"LiPcCase","iconColor":"#f00"},
+        "D/n.md":"😀","E":"SiNone","F":"Li../../x","G":"LiNoSuchIcon","H":"X","I":{"other":1},"J":"<b>x</b>","K":"SiÅ","한글":"SiRust"}"##;
+    let files = [
+        ("a.md", ""),
+        (".obsidian/plugins/obsidian-icon-folder/data.json", data),
+        (".obsidian/icons/simple-icons/Rust.svg", "<?xml version='1.0'?><svg id='rust'/>"),
+        (".obsidian/icons/font-awesome-brands/Java.svg", "<svg id='java'/>"),
+        (".obsidian/icons/simple-icons.zip", "x"),
+    ];
+    let (t, v) = vault(&files);
+    assert!(v.prefs.icons.is_empty());
+    std::fs::write(t.0.join(".obsidian/community-plugins.json"), r#"["obsidian-icon-folder"]"#).unwrap();
+    let i = Vault::open(&t.0).prefs.icons;
+    let get = |k: &str| i.get(k).map(|(s, c)| (s.as_str(), c.as_deref()));
+    assert_eq!((get("A"), get("한글")), (Some(("<svg id='rust'/>", None)), Some(("<svg id='rust'/>", None))));
+    assert_eq!((get("B"), get("D/n.md")), (Some(("<svg id='java'/>", None)), Some(("\u{1F600}", None))));
+    assert!(get("C").is_some_and(|(s, c)| s.contains("<path") && c == Some("#f00")));
+    for none in ["E", "F", "G", "H", "I", "J", "K", "settings"] {
+        assert_eq!(get(none), None, "{none}");
+    }
+}
+#[test]
 fn words_are_counted_as_in_obsidian() {
     let (_t, v) = vault(&[("a.md", "")]);
     let n = |s| render(&v, "a.md", s).words;

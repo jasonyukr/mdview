@@ -111,6 +111,12 @@ function buildTree() {
   tree.scrollTop = y;
 }
 const opened = () => ui.open[tab.space.root] ||= [];
+/** Puts the icon that the Iconize plugin has for a file or folder before its name. */
+function iconed(b, path) {
+  const [s, color] = !tab.space.loose && tab.space.look.view?.icons?.[nfc(path)] || []; if (!s) return;
+  const i = el('span', 'mv-icon'); if (s.startsWith('<svg')) i.innerHTML = s; else i.textContent = s;
+  i.querySelectorAll('title').forEach(t => t.remove()); i.style.color = color || ''; b.prepend(i);
+}
 // Folder contents are only built when the folder is opened.
 function level(node, prefix, d) {
   const f = document.createDocumentFragment();
@@ -120,12 +126,12 @@ function level(node, prefix, d) {
       b.classList.toggle('open', on); b.setAttribute('aria-expanded', on);
       box.replaceChildren(...(on ? [level(n, path + '/', d + 1)] : []));
     };
-    b._toggle(opened().includes(path));
+    b._toggle(opened().includes(path)); iconed(b, path);
     f.append(b, box);
   }
   for (const p of node.files.sort(byOrder)) {
     const b = el('button', 'mv-row' + (cur && p === cur.path ? ' on' : ''), title(p));
-    b.style.setProperty('--d', d); b.dataset.n = p; if (!has(tab.space, p)) b.classList.add('mv-other'); f.append(b);
+    b.style.setProperty('--d', d); b.dataset.n = p; if (!has(tab.space, p)) b.classList.add('mv-other'); iconed(b, p); f.append(b);
   }
   return f;
 }

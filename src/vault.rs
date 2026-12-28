@@ -5,7 +5,7 @@ use percent_encoding::percent_decode_str;
 use rayon::prelude::*;
 use regex::{Regex, RegexBuilder};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, mpsc};
@@ -46,6 +46,8 @@ pub struct Prefs {
     /// Whether the Codeblock Customizer plugin numbers the lines of code, and the languages it leaves alone, such as `ad-*`.
     pub line_numbers: bool,
     pub plain_code: Vec<String>,
+    /// What the Iconize plugin (obsidian-icon-folder) shows before files and folders: an SVG or an emoji, and its colour.
+    pub icons: BTreeMap<String, (String, Option<String>)>,
 }
 
 impl Prefs {
@@ -57,10 +59,13 @@ impl Prefs {
         let app = json("app.json");
         let flag = |k: &str, d: bool| app[k].as_bool().unwrap_or(d);
         let filters = app["userIgnoreFilters"].as_array().into_iter().flatten().filter_map(|f| f.as_str());
-        let on = json("community-plugins.json").as_array().is_some_and(|a| a.iter().any(|p| p == "codeblock-customizer"));
+        let plugins = json("community-plugins.json");
+        let has = |name: &str| plugins.as_array().is_some_and(|a| a.iter().any(|p| p == name));
+        let on = has("codeblock-customizer");
         let plugin = if on { json("plugins/codeblock-customizer/data.json") } else { Default::default() };
         let plain = plugin["ExcludeLangs"].as_str().unwrap_or("dataview, ad-*").split(',');
         Prefs {
+            icons: if has("obsidian-icon-folder") { icons(root, &json("plugins/obsidian-icon-folder/data.json")) } else { Default::default() },
             line_numbers: on && plugin["pluginSettings"]["codeblock"]["enableLineNumbers"].as_bool().unwrap_or(true),
             plain_code: plain.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect(),
             strict_line_breaks: flag("strictLineBreaks", false),
@@ -78,6 +83,46 @@ impl Prefs {
             sort_order: explorer_order(&json("workspace.json")).unwrap_or("alphabetical").to_owned(),
         }
     }
+}
+
+/// The icons chosen for paths, from the packs the plugin has unpacked: "SiRust" is `Rust.svg` in `simple-icons`.
+fn icons(root: &Path, data: &serde_json::Value) -> BTreeMap<String, (String, Option<String>)> {
+    use unicode_normalization::UnicodeNormalization;
+    let settings = &data["settings"];
+    let packs = root.join(settings["iconPacksPath"].as_str().unwrap_or(".obsidian/icons"));
+    // The prefix of a pack is made of the first letters of its words, or the first two of its only one.
+    let prefix = |pack: &str| -> String {
+        let short: String = if pack.contains('-') { pack.split('-').filter_map(|w| w.chars().next()).collect() } else { pack.chars().take(2).collect() };
+        short.char_indices().map(|(i, c)| if i == 0 { c.to_ascii_uppercase() } else { c }).collect()
+    };
+    let names = std::fs::read_dir(&packs).into_iter().flatten().flatten().filter_map(|d| d.file_name().into_string().ok());
+    let packs: Vec<_> = names.map(|n| (prefix(&n), packs.join(n))).collect();
+    let picture = |name: &str| -> Option<String> {
+        if !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return (!name.contains(|c: char| c.is_ascii_alphabetic())).then(|| name.to_owned()); // an emoji
+        }
+        let start = name.char_indices().skip(1).find(|(_, c)| !c.is_ascii_lowercase())?.0;
+        let (pack, rest) = name.split_at(start);
+        if let Some(svg) = packs.iter().filter(|p| p.0 == pack).find_map(|p| std::fs::read_to_string(p.1.join(format!("{rest}.svg"))).ok()) {
+            return svg.find("<svg").map(|i| svg[i..].to_owned());
+        }
+        // Lucide's come with Obsidian, and with this app.
+        let mut kebab = String::new();
+        for c in rest.chars() {
+            if !kebab.is_empty() && !c.is_ascii_lowercase() && !(c.is_ascii_digit() && kebab.ends_with(|d: char| d.is_ascii_digit())) {
+                kebab.push('-');
+            }
+            kebab.push(c.to_ascii_lowercase());
+        }
+        let body = (pack == "Li").then(|| crate::icon(&kebab))??;
+        Some(format!("<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{body}</svg>"))
+    };
+    let one = |(path, v): (&String, &serde_json::Value)| {
+        let icon = picture(v.as_str().or_else(|| v["iconName"].as_str())?)?;
+        let color = v["iconColor"].as_str().or_else(|| settings["iconColor"].as_str()).map(str::to_owned);
+        Some((path.nfc().collect(), (icon, color)))
+    };
+    data.as_object().into_iter().flatten().filter(|(path, _)| *path != "settings").filter_map(one).collect()
 }
 
 /// The order is part of the file explorer's pane, somewhere in the saved window layout.
