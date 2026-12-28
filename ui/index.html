@@ -29,6 +29,7 @@
 <div id="peek" hidden></div>
 <div id="menu" hidden></div>
 <div id="zoom" hidden></div>
+<div id="cover" role="status" hidden></div>
 <script nonce="NONCE">
 const report = m => window.ipc.postMessage(JSON.stringify({cmd: 'error', arg: String(m)}));
 addEventListener('error', e => e.message && report(e.message + ' at line ' + e.lineno));

@@ -195,6 +195,15 @@ pub fn media(p: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether a file or folder from outside can be shown. Hidden parts of a vault, such as its trash,
+/// are not in the index, so nothing in them can.
+pub fn can_open(p: &Path) -> bool {
+    let known = |n: &str| is_note(n) || media(n).is_some();
+    let (root, loose) = root_for(p);
+    let hidden = |p: &Path| p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+    p.is_dir() || (p.is_file() && p.to_str().is_some_and(known) && (loose || !p.strip_prefix(&root).is_ok_and(hidden)))
+}
+
 pub fn read_text(p: &Path) -> std::io::Result<String> {
     let bytes = std::fs::read(p)?;
     Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))

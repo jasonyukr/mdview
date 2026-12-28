@@ -649,6 +649,14 @@ $('vault').onclick = e => {
 };
 document.addEventListener('click', () => { $('menu').hidden = true; });
 
+// ---------- messages
+let coverT;
+/** A message over the window: until it is replaced, or for `ms`. */
+function cover(text, ms) {
+  clearTimeout(coverT); $('cover').hidden = !text; $('cover').textContent = text || '';
+  $('cover').classList.toggle('brief', !!ms);
+  if (ms) coverT = setTimeout(cover, ms);
+}
 // ---------- commands
 function cmd(c) {
   if (!tab && !['pick', 'quit', 'closetab', 'theme', 'bigger', 'smaller', 'actual', 'aside', 'side'].includes(c)) return;
@@ -707,6 +715,13 @@ function setNotes(s) { const low = new Set(s.excluded); index = [...s.notes, ...
 
 window.app = {
   cmd,
+  /** What is being dragged over the window, or was left over after a drop. */
+  dragging(d) {
+    if (!d) return cover();
+    const names = l => l.length === 1 ? `“${nfc(l[0])}”` : l.length + ' items';
+    if (d.dropped || !d.open.length) return cover('mdview cannot open ' + names(d.refuse), d.dropped ? 3000 : 0);
+    cover('Drop to open ' + names(d.open));
+  },
   async restyle() {
     // A loose note borrows another vault's look, so every open space may be affected.
     const other = new Set();

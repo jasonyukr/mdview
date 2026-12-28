@@ -1,7 +1,7 @@
 mod platform;
 
 use mdview::render::{self, Doc, stem};
-use mdview::vault::{Prefs, LinkCache, Vault, appearance, is_note, read_text, root_for};
+use mdview::vault::{LinkCache, Prefs, Vault, appearance, can_open, is_note, read_text, root_for};
 #[cfg(target_os = "macos")]
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -461,6 +461,17 @@ impl App {
             "quit" => self.send(Msg::Quit),
             "pick" => self.send(Msg::PickFolder),
             "vault" => self.open(Path::new(arg), true),
+            #[cfg(feature = "ui-test")]
+            "dragged" => {
+                let paths = || m["value"]["paths"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
+                let position = (0, 0);
+                let e = match m["value"]["event"].as_str() {
+                    Some("enter") => DragDropEvent::Enter { paths: paths(), position },
+                    Some("drop") => DragDropEvent::Drop { paths: paths(), position },
+                    _ => DragDropEvent::Leave,
+                };
+                dragged(e).into_iter().for_each(|m| self.send(m));
+            }
             "close" => self.close(space),
             "tabs" => self.save(|c| c["tabs"] = m["value"].clone()),
             "ui" => self.save(|c| c["ui"] = m["value"].clone()),
@@ -511,6 +522,26 @@ fn ok_json(v: Value) -> Res {
 }
 fn gone() -> Res {
     Response::builder().status(404).body(vec![]).unwrap()
+}
+
+/// What to do about something dragged over the window or dropped on it.
+fn dragged(e: DragDropEvent) -> Vec<Msg> {
+    let name = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
+    let hint = |v: Value| Msg::Js(format!("app.dragging({v})"));
+    match e {
+        // Text or a picture dragged within a note has no paths.
+        DragDropEvent::Enter { paths, .. } if !paths.is_empty() => {
+            let (good, bad): (Vec<_>, Vec<_>) = paths.iter().partition(|p| can_open(p));
+            vec![hint(json!({"open": good.into_iter().map(name).collect::<Vec<_>>(), "refuse": bad.into_iter().map(name).collect::<Vec<_>>()}))]
+        }
+        DragDropEvent::Leave => vec![hint(Value::Null)],
+        DragDropEvent::Drop { paths, .. } => {
+            let (good, bad): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| can_open(p));
+            let left = json!({"dropped": true, "refuse": bad.iter().map(name).collect::<Vec<_>>()});
+            std::iter::once(hint(if bad.is_empty() { Value::Null } else { left })).chain(good.into_iter().map(Msg::Open)).collect()
+        }
+        _ => vec![],
+    }
 }
 
 /// What a changed file on disk affects.
@@ -826,10 +857,8 @@ fn main() {
         })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_drag_drop_handler(move |e| {
-            if let DragDropEvent::Drop { paths, .. } = e {
-                for f in paths {
-                    let _ = p.send_event(Msg::Open(f));
-                }
+            for m in dragged(e) {
+                let _ = p.send_event(m);
             }
             true
         })
@@ -936,6 +965,29 @@ mod tests {
         // The front note itself is gone, or nothing usable was saved.
         assert_eq!(saved_tabs(&json!({"active": 1, "list": [{"path": a}, {"path": "/no/such.md"}]})).1, 0);
         assert_eq!(saved_tabs(&json!("junk")), (vec![], 0));
+    }
+
+    fn sent(e: DragDropEvent) -> Vec<String> {
+        let show = |m| match m {
+            Msg::Js(s) => s,
+            Msg::Open(p) => format!("open {}", p.file_name().unwrap().to_string_lossy()),
+            _ => "other".into(),
+        };
+        dragged(e).into_iter().map(show).collect()
+    }
+
+    #[test]
+    fn drags_show_a_hint_and_drops_open() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let paths = |n: &[&str]| n.iter().map(|n| here.join(n)).collect::<Vec<_>>();
+        let position = (0, 0);
+        assert_eq!(sent(DragDropEvent::Enter { paths: paths(&["README.md", "Cargo.toml"]), position }), [r#"app.dragging({"open":["README.md"],"refuse":["Cargo.toml"]})"#]);
+        assert_eq!(sent(DragDropEvent::Drop { paths: paths(&["README.md", "src", "Cargo.toml"]), position }), [r#"app.dragging({"dropped":true,"refuse":["Cargo.toml"]})"#, "open README.md", "open src"]);
+        assert_eq!(sent(DragDropEvent::Drop { paths: paths(&["todo.md"]), position }), ["app.dragging(null)", "open todo.md"]);
+        assert_eq!(sent(DragDropEvent::Leave), ["app.dragging(null)"]);
+        // Not files, or nothing new.
+        assert!(sent(DragDropEvent::Enter { paths: vec![], position }).is_empty());
+        assert!(sent(DragDropEvent::Over { position }).is_empty());
     }
 
     #[test]

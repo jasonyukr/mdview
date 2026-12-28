@@ -13,14 +13,15 @@ In priority order. macOS comes first, and CSS support must not regress.
 - [x] **Restore open tabs** on launch
 - [x] **PDFs and other attachments in the sidebar**: PDFs, images, audio and video open inside the app, as in Obsidian; other files open in their own app
 - [x] **Callout icons**, including `--callout-icon` and the fold arrow
+- [x] **Drag and drop** says what a drop will do, and names files that cannot be opened
 - [x] **App icon**, and a document icon for `.md` files
 
 ## 2. Confidence
 
-- [ ] **Back up the code**: add a Git remote and push
+- [x] **Back up the code**: on GitHub
 - [ ] **Check what has never been tried on screen**
   - [x] Light theme
-  - [ ] Drag and drop of files and folders
+  - [ ] Drag and drop of files and folders: tested from the point where macOS hands over the files; a real drag from Finder is still to be tried
   - [x] Video and audio embeds
   - [x] Opening PDFs and other attachments from links
   - [x] Collapsed callouts, footnotes, image zoom

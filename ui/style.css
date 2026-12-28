@@ -146,3 +146,5 @@ pre:hover>.mv-copy,.mv-copy:focus-visible{opacity:1}.mv-copy:hover{color:var(--i
 :is(h1,h2,h3,h4,h5,h6,li):hover>.collapse-indicator,.is-collapsed>.collapse-indicator{opacity:1}.is-collapsed>.collapse-indicator{color:var(--collapse-icon-color-collapsed)}.is-collapsed>.collapse-indicator .svg-icon{transform:rotate(-90deg)}.rtl .is-collapsed>.collapse-indicator .svg-icon{transform:rotate(90deg)}
 .markdown-preview-view:not(.allow-fold-lists) .list-collapse-indicator,.markdown-preview-view:not(.allow-fold-headings) .heading-collapse-indicator,li.is-collapsed>:is(ul,ol),.mv-folded{display:none!important}
 .mv-other{color:var(--faint)}
+#cover{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:24px;text-align:center;font-size:17px;font-weight:600;color:var(--ink);background:color-mix(in srgb,var(--bg) 86%,transparent);box-shadow:inset 0 0 0 3px var(--accent)}
+#cover.brief{inset:auto 0 32px;margin:auto;width:max-content;max-width:80%;padding:10px 18px;font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:9px;box-shadow:0 6px 20px #0003}

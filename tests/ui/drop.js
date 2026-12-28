@@ -1,0 +1,20 @@
+test(async () => {
+  const drag = (event, ...p) => ipc('dragged', '', {event, paths: p.map(x => ROOT + '/' + x)});
+  const cover_ = t => t ? !$('cover').hidden && $('cover').textContent === t : $('cover').hidden;
+  await until('starts', () => shows('One.md') && tabs.length === 1);
+  drag('enter', 'v/Two.md'); await until('says what a drop will do', () => cover_('Drop to open “Two.md”'));
+  drag('leave'); await until('hint goes when the drag leaves', () => cover_(''));
+  await until('leaving opens nothing', () => tabs.length === 1);
+  drag('enter', 'v/doc.docx'); await until('says what cannot be opened', () => cover_('mdview cannot open “doc.docx”')); drag('leave');
+  drag('enter'); await wait(50); await until('text dragged within the note gives no hint', () => cover_(''));
+  drag('drop', 'v/Two.md'); await until('a note opens in its own tab', () => names() === 'One.md *Two.md' && shows('Two.md') && cover_(''));
+  drag('drop', 'v/One.md'); await until('an open note only comes to the front', () => names() === '*One.md Two.md');
+  drag('drop', 'v/Three.md', 'v/pic.svg'); await until('several files open several tabs', () => names() === 'One.md Three.md *pic.svg Two.md' && doc.classList.contains('mv-image'));
+  drag('enter', 'v/Three.md', 'w'); await until('counts them', () => cover_('Drop to open 2 items'));
+  drag('drop', 'w'); await until('a folder opens as a vault', () => shows('Beta.md') && tab.space.name === 'w' && cover_(''));
+  drag('drop', 'loose/Loose.md'); await until('a note outside any vault', () => shows('Loose.md') && tab.space.loose);
+  const n = tabs.length; drag('drop', 'v/doc.docx', 'v/sub/Deep.md');
+  await until('opens what it can and names the rest', () => tabs.length === n + 1 && shows('sub/Deep.md') && cover_('mdview cannot open “doc.docx”'));
+  await until('the message goes away', () => cover_(''));
+  drag('drop', 'v/doc.docx'); await until('an unusable drop opens nothing', () => tabs.length === n + 1 && !$('cover').hidden);
+});

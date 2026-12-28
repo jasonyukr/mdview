@@ -387,3 +387,16 @@ fn excluded_files() {
     assert_eq!(v.backlinks(&cache)["keep.md"], ["old/a.md"]);
     assert_eq!(v.tag_counts(&cache), [("kept".to_owned(), 1)]);
 }
+
+#[test]
+fn what_can_be_dropped() {
+    let (t, _) = vault(&[("v/.obsidian/app.json", "{}"), ("v/A.md", ""), ("v/.trash/B.md", ""), ("v/x.zip", ""), ("v/sub/p.PNG", ""), ("l/한글.MD", ""), ("l/c.pdf", ""), ("l/noext", "")]);
+    let can = |p: &str| mdview::vault::can_open(&t.0.join(p));
+    for p in ["v", "v/sub", "v/A.md", "v/sub/p.PNG", "l", "l/한글.MD", "l/c.pdf"] {
+        assert!(can(p), "{p}");
+    }
+    for p in ["v/x.zip", "v/.trash/B.md", "l/noext", "l/missing.md"] {
+        assert!(!can(p), "{p}");
+    }
+    assert!(!mdview::vault::can_open(std::path::Path::new("")));
+}

@@ -154,6 +154,12 @@ fn tabs() {
 }
 
 #[test]
+fn drops() {
+    let t = sample();
+    run(&t, "drop", &[t.path("v/One.md")], |_| {});
+}
+
+#[test]
 fn tabs_come_back() {
     let t = sample();
     let list = |names: &[&str]| names.iter().map(|n| serde_json::json!({"path": t.path(n), "y": 0})).collect::<Vec<_>>();
