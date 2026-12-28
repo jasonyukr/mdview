@@ -197,6 +197,40 @@ fn a_line_without_a_pipe_ends_a_table() {
     has("```\n|a|\n|-|\ntext\n```", "|a|\n|-|\ntext\n");
 }
 #[test]
+fn only_one_line_makes_an_underlined_heading() {
+    has("one\n---\nx", "<h2 id=\"h:one\"");
+    has("one\ntwo\n---\nx", "<p>one<br>two</p></div><div class=el-hr><hr></div><div class=el-p><p>x</p>");
+    has("one\ntwo\n===\nx", "<p>one<br>two<br>===<br>x</p>");
+    has("> one\n> two\n> ---\n> x", "<blockquote><p>one<br>two</p><hr><p>x</p></blockquote>");
+}
+#[test]
+fn bold_may_touch_letters() {
+    has("**굵게(강조)**는", "<strong>굵게(강조)</strong>는");
+    has("값은**\"q\"**이다", "값은<strong>&quot;q&quot;</strong>이다");
+    has("**a:**b and **c:**d", "<strong>a:</strong>b and <strong>c:</strong>d");
+    has("**[[b]](x)**는", "</a>(x)</strong>는");
+    has("**Allow\u{a0}** x", "<strong>Allow\u{a0}</strong> x");
+    has("# **가(나)**는", "data-heading=\"가(나)는\"");
+    has("|a|\n|-|\n|**가(나)**는|", "<td><strong>가(나)</strong>는</td>");
+    has("`**가(나)**는`", "<code>**가(나)**는</code>");
+    has("```\n**가(나)**는\n```", "**가(나)**는\n");
+    has("f(*a, **kw) and g(**kw)", "f(*a, **kw) and g(**kw)");
+    has("2 ** 3 ** 4", "2 ** 3 ** 4");
+}
+#[test]
+fn single_tildes_are_text() {
+    has("5~10 and 20~30", "5~10 and 20~30");
+    has("a ~b~ c", "a ~b~ c");
+    has("a ~~b~~ c", "a <del>b</del> c");
+}
+#[test]
+fn bare_addresses_are_links() {
+    has("me@e.com, x", r#"href="mailto:me@e.com" data-ext="mailto:me@e.com" title="mailto:me@e.com">me@e.com</a>, x"#);
+    has("(www.e.com/a)", r#"title="http://www.e.com/a">www.e.com/a</a>)"#);
+    has("[me@e.com](https://e.com)", r#"title="https://e.com">me@e.com</a>"#);
+    has("ssh://me@e.com me@host @me `me@e.com`", "<p>ssh://me@e.com me@host @me <code>me@e.com</code></p>");
+}
+#[test]
 fn wrappers_stay_balanced() {
     let src = "# h\n\np\n\n> q\n> > [!tip]- n\n> > x\n\n> [!a]\n\n- a\n  1. b\n\n     |t|\n     |-|\n     |u|\n\n|a|\n|-|\n|b|\n\n![[b]]\n\n---\n\nx[^1]\n\n[^1]: n\n\n    more\n";
     let h = html(src);

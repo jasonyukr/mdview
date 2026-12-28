@@ -52,6 +52,11 @@ test(async () => {
   const bg = () => getComputedStyle(document.body).backgroundColor, side = () => getComputedStyle($('side')).backgroundColor;
   looks({cssTheme: '', theme: 'obsidian', accentColor: '#8176d5'});
   await until('default theme, dark', () => bg() === 'rgb(28, 28, 28)' && side() === 'rgb(40, 40, 40)' && css('p', 'color') === 'rgb(218, 218, 218)');
+  // Long lines of code wrap, also in the pieces that long code is drawn in, unless a snippet says otherwise.
+  const pre = document.createElement('pre'), long = 'word '.repeat(99) + 'x'.repeat(999); pre.innerHTML = `<code>${long}\n<span class=ck style="content-visibility:visible">${long}</span></code>`; doc.append(pre);
+  const wide = () => pre.firstChild.scrollWidth - pre.firstChild.clientWidth;
+  await until('code wraps', () => wide() <= 0 && pre.querySelector('.ck').getBoundingClientRect().height > 60);
+  doc.style.setProperty('--code-white-space', 'pre'); await until('or scrolls', () => wide() > 999); doc.style.removeProperty('--code-white-space'); pre.remove();
   const cell = document.createElement('table'); cell.innerHTML = '<tr><td>x</td></tr>'; doc.append(cell);
   const sides = () => ['Top', 'Right', 'Bottom', 'Left'].map(k => getComputedStyle(cell.querySelector('td'))[`border${k}Style`]).join(' ');
   await until('lines around table cells', () => sides() === 'solid solid solid solid');

@@ -31,7 +31,7 @@ macro_rules! re {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($s).unwrap());
     };
 }
-re!(INLINE, r#"https?://[^\s<>"`]+|==|#(?:[\p{L}\p{N}_/\-]|[\p{S}&&[^\x00-\x7f]])(?:[\p{L}\p{M}\p{N}_/\-\x{200d}]|[\p{S}&&[^\x00-\x7f]])*"#);
+re!(INLINE, r#"https?://[^\s<>"`]+|www\.[^\s<>"`.]+\.[^\s<>"`]+|[A-Za-z0-9][A-Za-z0-9._%+-]*@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}|==|#(?:[\p{L}\p{N}_/\-]|[\p{S}&&[^\x00-\x7f]])(?:[\p{L}\p{M}\p{N}_/\-\x{200d}]|[\p{S}&&[^\x00-\x7f]])*"#);
 re!(BLOCK_ID, r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$");
 re!(CALLOUT, r"^\[!([^\]\n]+)\]([+-]?)[ \t]*");
 re!(BAD_TAG, r"(?i)</?(script|iframe|frame|object|embed|link|meta|base|form)\b");
@@ -135,6 +135,7 @@ pub fn render(vault: &Vault, rel: &str, src: &str) -> Doc {
 /// The start of a note, or the part named by an element id such as `h:heading`, for hover previews.
 pub fn preview(vault: &Vault, rel: &str, src: &str, id: &str) -> String {
     let body = strip_comments(split_frontmatter(src).1);
+    let body = like_obsidian(&body);
     let part = (!id.is_empty()).then(|| section(&body, id)).flatten();
     let part = part.as_deref().unwrap_or(&body);
     // Cut between paragraphs, so the end is not a broken half of something.
@@ -184,7 +185,8 @@ fn strip_comments(src: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Marks `\#` and `\=` as finished, so that they start neither a tag nor a highlight.
+/// Marks `\#` and `\=` as finished, so that they start neither a tag nor a highlight. Obsidian does not
+/// strike through text between single `~`, as in "5~10 or 20~30".
 fn keep_escapes<'a>(src: &'a str, e: Event<'a>, r: std::ops::Range<usize>) -> impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)> {
     let escaped = r.start > 0 && src.as_bytes()[r.start - 1] == b'\\';
     let (first, rest) = match e {
@@ -192,6 +194,8 @@ fn keep_escapes<'a>(src: &'a str, e: Event<'a>, r: std::ops::Range<usize>) -> im
             let rest = (t.len() > 1).then(|| Event::Text(t[1..].to_owned().into()));
             (Event::InlineHtml(t[..1].to_owned().into()), rest)
         }
+        Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) if !src[r.clone()].starts_with("~~") => (Event::Text("~".into()), None),
+        Event::InlineHtml(t) if &*t == JOINT => (Event::Text("".into()), None),
         e => (e, None),
     };
     std::iter::once((first, r.clone())).chain(rest.map(|e| (e, r)))
@@ -224,40 +228,117 @@ fn inline_footnotes(src: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Ends tables at the first line without a `|`, as Obsidian does. For the parser that line is one more row.
-fn end_tables(src: &str) -> Cow<'_, str> {
-    let is_delimiter = |l: &str| l.contains('|') && l.contains('-') && l.bytes().all(|b| b"|-: \t\r>".contains(&b));
+/// Splits delimiters where it matters to the parser; never shown.
+const JOINT: &str = "<!---->";
+
+/// Rewrites the places where Obsidian reads Markdown differently from the parser, which follows CommonMark:
+/// a line without a `|` ends a table, only a single line can be the text of an underlined heading, and
+/// `**bold (text)**` may touch the letters around it, as it does in Korean.
+fn like_obsidian(src: &str) -> Cow<'_, str> {
+    let is_mark = |l: &str| {
+        let l = l.trim_start_matches([' ', '\t', '>']).trim_end();
+        !l.is_empty() && l.bytes().all(|b| b"|-=: \t".contains(&b))
+    };
     let mut src = Cow::Borrowed(src);
-    // Text cut off from one table may turn out to hold another, hence the loop.
-    while src.lines().any(is_delimiter) {
-        let mut cuts: Vec<usize> = vec![];
-        let mut found = false; // in the current table
-        for (e, r) in Parser::new_ext(&src, options()).into_offset_iter() {
-            match e {
-                Event::Start(Tag::Table(_)) => found = false,
-                Event::Start(Tag::TableRow) if !found && !src[r.clone()].contains('|') => {
-                    found = true;
-                    cuts.push(r.start);
-                }
-                _ => {}
-            }
-        }
-        if cuts.is_empty() {
+    // A change may turn the text after it into something else, but hardly ever more than once.
+    for _ in 0..4 {
+        if !src.contains("**") && !src.lines().any(is_mark) {
             break;
         }
-        let (mut out, mut last) = (String::with_capacity(src.len() + cuts.len() * 4), 0);
-        for c in cuts {
-            let line = src[..c].rfind('\n').map_or(0, |i| i + 1);
-            out.push_str(&src[last..line]);
-            // The empty line stays inside the quotes around the table.
-            out.extend(src[line..c].chars().filter(|&c| c == '>'));
-            out.push('\n');
-            last = line;
+        let mut edits = edits(&src);
+        if edits.is_empty() {
+            break;
+        }
+        edits.sort_by_key(|e| e.0.start);
+        let (mut out, mut last) = (String::with_capacity(src.len() + edits.len() * JOINT.len()), 0);
+        for (r, new) in edits {
+            out.push_str(&src[last..r.start]);
+            out.push_str(&new);
+            last = r.end;
         }
         out.push_str(&src[last..]);
         src = Cow::Owned(out);
     }
     src
+}
+
+fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut edits = vec![];
+    let mut ended = false; // the current table
+    let mut code = false;
+    let mut open: Vec<Option<usize>> = vec![None]; // for each element around the text, a `**` left as text
+    for (e, r) in Parser::new_ext(src, options()).into_offset_iter() {
+        match &e {
+            Event::Start(Tag::Table(_)) => ended = false,
+            Event::Start(Tag::TableRow) if !ended && !src[r.clone()].contains('|') => {
+                ended = true;
+                let line = src[..r.start].rfind('\n').map_or(0, |i| i + 1);
+                // The empty line stays inside the quotes around the table.
+                let quotes: String = src[line..r.start].chars().filter(|&c| c == '>').collect();
+                edits.push((line..line, quotes + "\n"));
+            }
+            Event::Start(Tag::Heading { .. }) => {
+                let text = src[r.clone()].trim_end();
+                if text.lines().count() > 2 {
+                    let under = text.rsplit('\n').next().unwrap().trim_start_matches([' ', '\t', '>']);
+                    let at = r.start + text.len() - under.len();
+                    if under.starts_with("---") {
+                        edits.push((at..at + under.len(), "*".repeat(under.len())));
+                    } else {
+                        edits.push((at..at, "\\".to_owned()));
+                    }
+                }
+            }
+            Event::Text(_) if !code => bold(src, r, open.last_mut().unwrap(), &mut edits),
+            _ => {}
+        }
+        match e {
+            Event::Start(t) => {
+                code |= matches!(t, Tag::CodeBlock(_));
+                open.push(None);
+            }
+            Event::End(t) => {
+                code &= t != TagEnd::CodeBlock;
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    edits
+}
+
+/// Finds pairs of `**` that the parser left as text only because of the characters next to them.
+fn bold(src: &str, r: std::ops::Range<usize>, open: &mut Option<usize>, edits: &mut Vec<(std::ops::Range<usize>, String)>) {
+    let plain = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let sides = |at: usize| (src[..at].chars().next_back(), src[at + 2..].chars().next());
+    // The parser may report the two stars one by one.
+    for (i, _) in src[r.clone()].match_indices('*') {
+        let at = r.start + i;
+        if !src[at..].starts_with("**") {
+            continue;
+        }
+        let (before, after) = sides(at);
+        if matches!(before, Some('*' | '\\')) || after == Some('*') {
+            continue;
+        }
+        let closes = before.is_some_and(|c| !plain(c) && !"([{<“‘".contains(c) && !(c.is_whitespace() && letter(after)));
+        if let Some(start) = *open && closes && start + 2 < at {
+            let (b, a) = sides(start);
+            let mut add = |at: usize, wanted: bool| {
+                if wanted {
+                    edits.push((at..at, JOINT.to_owned()));
+                }
+            };
+            add(start, letter(b) && !letter(a));
+            add(start + 2, a.is_some_and(char::is_whitespace));
+            add(at, before.is_some_and(char::is_whitespace));
+            add(at + 2, letter(after) && !letter(before));
+            *open = None;
+        } else if after.is_some_and(|c| !plain(c) && !")]},.;:!?".contains(c) && !(c.is_whitespace() && letter(before))) {
+            *open = Some(at);
+        }
+    }
 }
 
 /// Where `mark` occurs outside code. With `paired`, code between two marks does not count as code.
@@ -427,7 +508,7 @@ impl Renderer<'_> {
     }
 
     fn markdown(&mut self, src: &str, note: &str) {
-        let src = &*end_tables(src);
+        let src = &*like_obsidian(src);
         let src = &*inline_footnotes(src);
         let mut events = TextMergeWithOffset::new(Parser::new_ext(src, options()).into_offset_iter().flat_map(|(e, r)| keep_escapes(src, e, r))).map(|(e, _)| e).peekable();
         let mut depth = 0usize; // block nesting
@@ -822,7 +903,7 @@ impl Renderer<'_> {
             if i > 0 {
                 self.out.push_str(if self.vault.prefs.strict_line_breaks { "\n" } else { "<br>" });
             }
-            let ev: Vec<Event> = Parser::new_ext(line, options() - Options::ENABLE_MATH).collect();
+            let ev: Vec<Event> = Parser::new_ext(line, options() - Options::ENABLE_MATH).into_offset_iter().flat_map(|(e, r)| keep_escapes(line, e, r)).map(|(e, _)| e).collect();
             let inline = match &ev[..] {
                 [Event::Start(Tag::Paragraph), mid @ .., Event::End(TagEnd::Paragraph)] => !mid.iter().any(|e| matches!(e, Event::Start(Tag::Paragraph))),
                 _ => false,
@@ -884,7 +965,7 @@ impl Renderer<'_> {
                 } else {
                     esc(s, &mut self.out);
                 }
-            } else if in_link {
+            } else if in_link || !s.contains("://") && prev.is_some_and(|c| c.is_alphanumeric() || "/:@._-".contains(c)) {
                 esc(s, &mut self.out);
             } else {
                 let mut u = s;
@@ -897,7 +978,11 @@ impl Renderer<'_> {
                     u = n;
                 }
                 // Hand trailing "==" back so a highlighted URL still closes its mark.
-                self.external(u);
+                match u {
+                    _ if u.starts_with("http://") || u.starts_with("https://") => self.external(u),
+                    _ if u.starts_with("www.") => self.external(&format!("http://{u}")),
+                    _ => self.external(&format!("mailto:{u}")),
+                }
                 esc(u, &mut self.out);
                 self.out.push_str("</a>");
                 let rest = &s[u.len()..];
@@ -1096,6 +1181,7 @@ impl Renderer<'_> {
         }
         let text = read_text(&self.vault.abs(target)).unwrap_or_default();
         let body = strip_comments(split_frontmatter(&text).1);
+        let body = like_obsidian(&body);
         let text = anchor.map_or(Some(Cow::Borrowed(&*body)), |a| section(&body, a));
         self.out.push_str("<div class=\"internal-embed markdown-embed\"><div class=markdown-embed-title>");
         self.link_open(&anchor.map_or(target.to_owned(), |a| format!("{target}#{a}")), true, false, "");
