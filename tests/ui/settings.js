@@ -61,6 +61,10 @@ test(async () => {
   // Marked lines, also where a coloured token runs over several of them.
   const box = document.createElement('div'); box.innerHTML = '<pre data-hl="2,4-5,9"><code>one\n<i>two\nthree\nfour</i>\nfive\n</code></pre>'; doc.append(box); prepare(box, {});
   await until('marks lines of code', () => [...box.querySelectorAll('.mv-hl')].map(m => m.textContent).join('|') === 'two\n|four\nfive\n' && box.querySelector('code').textContent === 'one\ntwo\nthree\nfour\nfive\n' && box.querySelectorAll('.mv-hl')[1].querySelector('i').textContent === 'four'); box.remove();
+  // As in Obsidian, the margins may be up to four values.
+  document.body.style.setProperty('--file-margins', '8px 30px'); document.body.classList.add('readable');
+  await until('margins of a theme', () => { const s = getComputedStyle(doc); return s.paddingLeft === '30px' && s.paddingRight === '30px' && s.paddingTop === '8px' && s.maxWidth === '700px'; });
+  document.body.style.removeProperty('--file-margins'); look();
   // Links made for GitHub, and to an `<a id>` of the note's own.
   const gh = document.createElement('div'); gh.innerHTML = '<a id="own-mark"></a>'; doc.append(gh); toc.push({id: 'h:made-up-c', level: 1, text: 'made/up.c'}); gh.append(Object.assign(document.createElement('h2'), {id: 'h:made-up-c'}));
   await until('finds headings by looser names', () => named('h:madeupc') === gh.lastChild && named('h:own-mark') === gh.firstChild && named('h:nowhere') === null && named('h:') === null && named('h:search') === null); gh.remove(); toc.pop();
