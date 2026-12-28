@@ -147,7 +147,7 @@ fn parse_query(q: &str) -> Vec<(bool, Term)> {
 /// `#tags` in the text and `tags:` in the properties, without the `#`.
 pub fn tags(text: &str) -> Vec<String> {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)#((?:[\p{L}\p{N}_/\-]|[\p{S}&&[^\x00-\x7f]])(?:[\p{L}\p{M}\p{N}_/\-\x{200d}]|[\p{S}&&[^\x00-\x7f]])*)").unwrap());
-    static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^tags?:[ \t]*(.*(?:\n[ \t]*-[ \t].*)*)").unwrap());
+    static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^tags?[ \t]*:[ \t]*(.*(?:\n[ \t]*-[ \t].*)*)").unwrap());
     let (mut out, mut fence) = (vec![], None);
     let mut body = text;
     if let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))
@@ -155,8 +155,11 @@ pub fn tags(text: &str) -> Vec<String> {
     {
         body = &rest[end + 4..];
         if let Some(c) = KEY.captures(&rest[..end]) {
-            let list = c[1].split(['\n', ',', '[', ']', ' ']).map(|t| t.trim().trim_matches(['"', '\'', '#', '-']));
-            out.extend(list.filter(|t| !t.is_empty()).map(str::to_owned));
+            // As in Obsidian, an entry of a list is no tag when it has spaces. Without a list they separate tags.
+            let list = c[1].starts_with('[') || c[1].trim_start().starts_with("- ");
+            let split = |c: char| matches!(c, '\n' | ',' | '[' | ']') || c == ' ' && !list;
+            let entry = |t: &str| t.trim().trim_start_matches("- ").trim().trim_matches(['"', '\'', '#']).to_owned();
+            out.extend(c[1].split(split).map(entry).filter(|t| !t.is_empty() && !t.contains(' ')));
         }
     }
     for line in body.lines() {
@@ -624,7 +627,7 @@ pub fn is_external(url: &str) -> bool {
 
 fn link_targets(text: &str) -> Vec<String> {
     static R: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\[\[([^\]|#\n]+)[^\]\n]*\]\]|\]\(<([^>\n]+)>|\]\(([^)\s]+)").unwrap());
+        LazyLock::new(|| Regex::new(r"\[\[([^\]|#\n]+)[^\]\n]*\]\]|\]\(<([^>\n]+)>|\]\(((?:[^()\s]|\([^()\s]*\))+)").unwrap());
     let mut v: Vec<String> = R
         .captures_iter(text)
         .filter_map(|c| {

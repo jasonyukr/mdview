@@ -243,7 +243,7 @@ fn like_obsidian(src: &str) -> Cow<'_, str> {
     let mut src = Cow::Borrowed(src);
     // A change may turn the text after it into something else, but hardly ever more than once.
     for _ in 0..4 {
-        if !src.contains("**") && !src.lines().any(is_mark) {
+        if !src.contains('*') && !src.contains("~~") && !src.lines().any(is_mark) {
             break;
         }
         let mut edits = edits(&src);
@@ -267,7 +267,7 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut edits = vec![];
     let mut ended = false; // the current table
     let mut code = false;
-    let mut open: Vec<Option<usize>> = vec![None]; // for each element around the text, a `**` left as text
+    let mut open = vec![[None; 3]]; // for each element around the text, a `**`, `*` and `~~` left as text
     for (e, r) in Parser::new_ext(src, options()).into_offset_iter() {
         match &e {
             Event::Start(Tag::Table(_)) => ended = false,
@@ -293,13 +293,18 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
                 }
             }
             Event::Text(t) if !code && matches!(&**t, "+" | "-" | "*") && empty_item(src, r.start) => edits.push((r.end..r.end, format!(" {JOINT}"))),
-            Event::Text(_) if !code => bold(src, r, open.last_mut().unwrap(), &mut edits),
+            Event::Text(_) if !code => {
+                let [strong, em, del] = open.last_mut().unwrap();
+                bold(src, r.clone(), strong, &mut edits);
+                touching(src, r.clone(), "*", em, &mut edits);
+                touching(src, r, "~~", del, &mut edits);
+            }
             _ => {}
         }
         match e {
             Event::Start(t) => {
                 code |= matches!(t, Tag::CodeBlock(_));
-                open.push(None);
+                open.push([None; 3]);
             }
             Event::End(t) => {
                 code &= t != TagEnd::CodeBlock;
@@ -368,6 +373,45 @@ fn bold(src: &str, r: std::ops::Range<usize>, open: &mut Option<usize>, edits: &
         } else if after.is_some_and(|c| !")]},.;:!?".contains(c)) && !(space(after) && (letter(before) || before == Some('/'))) {
             *open = Some(at);
         }
+    }
+}
+
+/// The same for `*italic (text)*` and `~~struck (text)~~`, but only next to letters such as Korean ones: `*` is
+/// also found in code and sums.
+fn touching(src: &str, r: std::ops::Range<usize>, mark: &str, open: &mut Option<usize>, edits: &mut Vec<(std::ops::Range<usize>, String)>) {
+    let c = mark.chars().next();
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    let sides = |at: usize| (src[..at].chars().next_back(), src[at + mark.len()..].chars().next());
+    for (i, _) in src[r.clone()].match_indices(&mark[..1]) {
+        let at = r.start + i;
+        if !src[at..].starts_with(mark) {
+            continue;
+        }
+        let (before, after) = sides(at);
+        if before == c || before == Some('\\') || after == c {
+            continue;
+        }
+        if let Some(start) = *open
+            && !space(before)
+            && !before.is_some_and(|c| "([{<“‘".contains(c))
+            && start + mark.len() < at
+            && !src[start..at].contains('\n')
+        {
+            let (b, a) = sides(start);
+            let (opens, closes) = (letter(b) && !letter(a), letter(after) && !letter(before));
+            if (opens || closes) && !(opens && b.is_some_and(|c| c.is_ascii())) && !(closes && after.is_some_and(|c| c.is_ascii())) {
+                if opens {
+                    edits.push((start..start, JOINT.to_owned()));
+                }
+                if closes {
+                    edits.push((at + mark.len()..at + mark.len(), JOINT.to_owned()));
+                }
+                *open = None;
+                continue;
+            }
+        }
+        *open = (!space(after)).then_some(at);
     }
 }
 
@@ -628,7 +672,10 @@ impl Renderer<'_> {
                                 if let Some(b) = block {
                                     let _ = write!(self.out, "<a id=\"^{b}\"></a>");
                                 }
-                                self.doc.toc.push(Heading { level: n, text: text.trim().to_owned(), id });
+                                // As in Obsidian, headings inside quotes and lists are not part of the outline.
+                                if depth == 0 {
+                                    self.doc.toc.push(Heading { level: n, text: text.trim().to_owned(), id });
+                                }
                             } else {
                                 let _ = write!(self.out, "<h{n}>");
                             }
@@ -1374,7 +1421,7 @@ impl Renderer<'_> {
             }
             let is_tag = matches!(key.to_lowercase().as_str(), "tags" | "tag");
             match v {
-                Yaml::Array(a) => a.iter().for_each(|v| self.property(&scalar(v), is_tag, true, note)),
+                Yaml::Array(a) => a.iter().map(scalar).for_each(|s| self.property(&s, is_tag && !s.trim().contains(' '), true, note)),
                 Yaml::String(s) if is_tag => s.split([',', ' ']).filter(|s| !s.is_empty()).for_each(|s| self.property(s, true, true, note)),
                 v => self.property(&scalar(v), is_tag, false, note),
             }

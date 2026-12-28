@@ -235,6 +235,36 @@ fn an_empty_item_starts_a_list() {
     has("a + b\n+ c", "<p>a + b</p>");
 }
 #[test]
+fn italic_and_struck_text_may_touch_korean() {
+    has("*강조(예)*는", "<em>강조(예)</em>는");
+    has("값은*\"q\"*이다", "값은<em>&quot;q&quot;</em>이다");
+    has("~~지움(예)~~은", "<del>지움(예)</del>은");
+    has("int *(a)*b, (*p)->f(*q)", "int *(a)*b, (*p)-&gt;f(*q)");
+    has("`*강조(예)*는`", "<code>*강조(예)*는</code>");
+}
+#[test]
+fn tags_in_properties() {
+    let t = |s: &str| mdview::vault::tags(&format!("---\n{s}\n---\nx"));
+    assert_eq!(t("tags:\n  - AF-1 a CRASH\n  - b-c\n  - '#d'"), ["b-c", "d"]);
+    assert_eq!(t("tags : a, b+, c"), ["a", "b+", "c"]);
+    assert_eq!(t("tags: [a, b c, \"d\"]"), ["a", "d"]);
+    assert_eq!(t("tag: a b"), ["a", "b"]);
+    assert_eq!(t("tags:\nauthor: x"), Vec::<String>::new());
+}
+#[test]
+fn backlinks_through_names_with_brackets() {
+    let (_t, v) = vault(&[("a.md", "[x](b%20(1)%20c.md) ([y](d.md))"), ("b (1) c.md", ""), ("d.md", "")]);
+    let b = v.backlinks(&LinkCache::default());
+    assert_eq!(b["b (1) c.md"], ["a.md"]);
+    assert_eq!(b["d.md"], ["a.md"]);
+}
+#[test]
+fn outline_leaves_out_quoted_headings() {
+    let (_t, v) = vault(&[("a.md", "")]);
+    let toc = |s| render(&v, "a.md", s).toc.into_iter().map(|h| h.text).collect::<Vec<_>>();
+    assert_eq!(toc("# a\n> ## b\n\n- # c\n\n## d"), ["a", "d"]);
+}
+#[test]
 fn single_tildes_are_text() {
     has("5~10 and 20~30", "5~10 and 20~30");
     has("a ~b~ c", "a ~b~ c");
