@@ -195,7 +195,7 @@ fn keep_escapes<'a>(src: &'a str, e: Event<'a>, r: std::ops::Range<usize>) -> im
             (Event::InlineHtml(t[..1].to_owned().into()), rest)
         }
         Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) if !src[r.clone()].starts_with("~~") => (Event::Text("~".into()), None),
-        Event::InlineHtml(t) if &*t == JOINT => (Event::Text("".into()), None),
+        Event::InlineHtml(t) | Event::Html(t) if t.trim_end() == JOINT => (Event::Text("".into()), None),
         e => (e, None),
     };
     std::iter::once((first, r.clone())).chain(rest.map(|e| (e, r)))
@@ -232,12 +232,13 @@ fn inline_footnotes(src: &str) -> Cow<'_, str> {
 const JOINT: &str = "<!---->";
 
 /// Rewrites the places where Obsidian reads Markdown differently from the parser, which follows CommonMark:
-/// a line without a `|` ends a table, only a single line can be the text of an underlined heading, and
-/// `**bold (text)**` may touch the letters around it, as it does in Korean.
+/// a line without a `|` ends a table, only a single line can be the text of an underlined heading, a list may
+/// start with an empty item right below text, and `**bold (text)**` may touch the letters around it, as it
+/// does in Korean, or have spaces inside.
 fn like_obsidian(src: &str) -> Cow<'_, str> {
     let is_mark = |l: &str| {
         let l = l.trim_start_matches([' ', '\t', '>']).trim_end();
-        !l.is_empty() && l.bytes().all(|b| b"|-=: \t".contains(&b))
+        !l.is_empty() && l.bytes().all(|b| b"|-=:+* \t".contains(&b))
     };
     let mut src = Cow::Borrowed(src);
     // A change may turn the text after it into something else, but hardly ever more than once.
@@ -279,9 +280,11 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
             }
             Event::Start(Tag::Heading { .. }) => {
                 let text = src[r.clone()].trim_end();
-                if text.lines().count() > 2 {
-                    let under = text.rsplit('\n').next().unwrap().trim_start_matches([' ', '\t', '>']);
-                    let at = r.start + text.len() - under.len();
+                let under = text.rsplit('\n').next().unwrap().trim_start_matches([' ', '\t', '>']);
+                let at = r.start + text.len() - under.len();
+                if under == "-" && text.contains('\n') && src[at + 1..].starts_with([' ', '\t']) {
+                    edits.push((at + 1..at + 1, format!(" {JOINT}")));
+                } else if text.lines().count() > 2 {
                     if under.starts_with("---") {
                         edits.push((at..at + under.len(), "*".repeat(under.len())));
                     } else {
@@ -289,6 +292,7 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
                     }
                 }
             }
+            Event::Text(t) if !code && matches!(&**t, "+" | "-" | "*") && empty_item(src, r.start) => edits.push((r.end..r.end, format!(" {JOINT}"))),
             Event::Text(_) if !code => bold(src, r, open.last_mut().unwrap(), &mut edits),
             _ => {}
         }
@@ -307,11 +311,25 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
     edits
 }
 
+/// Whether the list marker at `at` is all there is on its line.
+fn empty_item(src: &str, at: usize) -> bool {
+    let before = src[..at].rsplit('\n').next().unwrap();
+    let indent = before.len() - before.trim_end_matches(' ').len();
+    before.bytes().all(|b| b" >".contains(&b)) && indent < 4 && src[at + 1..].split('\n').next().unwrap().trim().is_empty()
+}
+
 /// Finds pairs of `**` that the parser left as text only because of the characters next to them.
 fn bold(src: &str, r: std::ops::Range<usize>, open: &mut Option<usize>, edits: &mut Vec<(std::ops::Range<usize>, String)>) {
-    let plain = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
     let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
     let sides = |at: usize| (src[..at].chars().next_back(), src[at + 2..].chars().next());
+    // With spaces on both sides of both, as in "2 ** 3 ** 4", they are bold only around a whole line.
+    let loose = |at: usize| space(sides(at).0) && space(sides(at).1);
+    let whole = |from: usize, to: usize| {
+        let before = src[..from].rsplit('\n').next().unwrap().trim_end();
+        let after = src[to + 2..].split('\n').next().unwrap().trim_start();
+        (before.is_empty() || before.ends_with(['|', '>'])) && (after.is_empty() || after.starts_with('|'))
+    };
     // The parser may report the two stars one by one.
     for (i, _) in src[r.clone()].match_indices('*') {
         let at = r.start + i;
@@ -322,8 +340,14 @@ fn bold(src: &str, r: std::ops::Range<usize>, open: &mut Option<usize>, edits: &
         if matches!(before, Some('*' | '\\')) || after == Some('*') {
             continue;
         }
-        let closes = before.is_some_and(|c| !plain(c) && !"([{<“‘".contains(c) && !(c.is_whitespace() && letter(after)));
-        if let Some(start) = *open && closes && start + 2 < at {
+        let line = src[..at].rfind('\n').map_or(0, |i| i + 1);
+        let first = src[line..at].bytes().all(|b| b" \t>".contains(&b)); // on its line
+        let closes = !(first && src[line..at].contains('>')) && !before.is_some_and(|c| "([{<“‘".contains(c)) && !(space(before) && letter(after));
+        if let Some(start) = *open
+            && closes
+            && !src[start + 2..at].trim().is_empty()
+            && (!(loose(start) && loose(at)) || whole(start, at))
+        {
             let (b, a) = sides(start);
             let mut add = |at: usize, wanted: bool| {
                 if wanted {
@@ -331,11 +355,17 @@ fn bold(src: &str, r: std::ops::Range<usize>, open: &mut Option<usize>, edits: &
                 }
             };
             add(start, letter(b) && !letter(a));
-            add(start + 2, a.is_some_and(char::is_whitespace));
-            add(at, before.is_some_and(char::is_whitespace));
-            add(at + 2, letter(after) && !letter(before));
+            add(start + 2, space(a));
+            if first {
+                // Nothing may be put before it here, so it moves to the end of the text above.
+                let end = src[..at].trim_end().len();
+                edits.push((end..at + 2, if matches!(after, None | Some('\r' | '\n')) { "**" } else { "**\n" }.to_owned()));
+            } else {
+                add(at, space(before));
+                add(at + 2, letter(after) && !letter(before));
+            }
             *open = None;
-        } else if after.is_some_and(|c| !plain(c) && !")]},.;:!?".contains(c) && !(c.is_whitespace() && letter(before))) {
+        } else if after.is_some_and(|c| !")]},.;:!?".contains(c)) && !(space(after) && (letter(before) || before == Some('/'))) {
             *open = Some(at);
         }
     }

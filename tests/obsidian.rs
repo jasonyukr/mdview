@@ -216,6 +216,23 @@ fn bold_may_touch_letters() {
     has("```\n**가(나)**는\n```", "**가(나)**는\n");
     has("f(*a, **kw) and g(**kw)", "f(*a, **kw) and g(**kw)");
     has("2 ** 3 ** 4", "2 ** 3 ** 4");
+    has("** BUILD **", "<strong> BUILD </strong>");
+    has("|a|\n|-|\n| ** b ** |", "<strong> b </strong>");
+    has("$ **mx build\n**\n\nx", "<strong>mx build</strong></p>");
+    has("**a\nb\n** 2", "<strong>a<br>b</strong><br>2");
+    has("> **a\n> ** b", "<blockquote><p>**a<br>** b</p></blockquote>");
+    has("a **b ** c", "a <strong>b </strong> c");
+    has("f(**a, **b)", "f(**a, **b)");
+    has("/** x **/", "/** x **/");
+}
+#[test]
+fn an_empty_item_starts_a_list() {
+    has("a\n+\n+ b", "<p>a</p></div><div class=el-ul><ul><li></li><li>b</li></ul></div>");
+    has("a\n- \n- b", "<p>a</p></div><div class=el-ul><ul><li></li><li>b</li></ul></div>");
+    has("> a\n> *\n> * b", "<p>a</p><ul><li></li><li>b</li></ul></blockquote>");
+    has("a\n-\nb", "<h2 id=\"h:a\"");
+    has("a\n    +\nb", "<p>a<br>+<br>b</p>");
+    has("a + b\n+ c", "<p>a + b</p>");
 }
 #[test]
 fn single_tildes_are_text() {

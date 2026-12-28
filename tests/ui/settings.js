@@ -26,7 +26,7 @@ test(async () => {
   await until('hides title and properties', () => shows('Note.md', 'four') && !seen('.inline-title') && !seen('.metadata-container'));
   await until('full width, strict breaks', () => !doc.querySelector('.el-p br') && getComputedStyle(doc).maxWidth === 'none');
   await until('no guide, wide tabs, right to left', () => css('li>ul', 'content', '::before') === 'none' && css('pre', 'tabSize') === '8' && css('p', 'direction') === 'rtl' && css('pre', 'direction') === 'ltr');
-  await until('list indent follows the tab size', () => Math.abs(parseFloat(css('ul', 'paddingRight')) - 16 * .425 * 8) < .1);
+  await until('list indent follows the tab size', () => Math.abs(parseFloat(css('ul', 'paddingRight')) - 16 * .5625 * 8) < .1);
   await until('no folding', () => !seen('.collapse-indicator') && seen('li li'));
   await until('lists other files', () => order() === 'a.md b.md c.md Note.md x.docx');
   click(tree.querySelector('[data-n="x.docx"]'));
@@ -57,6 +57,7 @@ test(async () => {
   const wide = () => pre.firstChild.scrollWidth - pre.firstChild.clientWidth;
   await until('code wraps', () => wide() <= 0 && pre.querySelector('.ck').getBoundingClientRect().height > 60);
   doc.style.setProperty('--code-white-space', 'pre'); await until('or scrolls', () => wide() > 999); doc.style.removeProperty('--code-white-space'); pre.remove();
+  await until('sizes of the default theme', () => css('p', 'lineHeight') === '21px' && css('p', 'marginTop') === '16px' && Math.abs(parseFloat(css('h1:not(.inline-title)', 'fontSize')) - 14 * 1.618) < .1);
   const cell = document.createElement('table'); cell.innerHTML = '<tr><td>x</td></tr>'; doc.append(cell);
   const sides = () => ['Top', 'Right', 'Bottom', 'Left'].map(k => getComputedStyle(cell.querySelector('td'))[`border${k}Style`]).join(' ');
   await until('lines around table cells', () => sides() === 'solid solid solid solid');
