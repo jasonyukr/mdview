@@ -47,4 +47,12 @@ test(async () => {
   await until('size stays within limits', () => css('p', 'fontSize') === '30px');
   looks({cssTheme: 'T', textFontFamily: 'Mine,Other', monospaceFontFamily: 'My Mono', interfaceFontFamily: 'My UI', baseFontSize: 14});
   await until('own fonts', () => first(css('p', 'fontFamily')) === 'Mine' && first(css('code', 'fontFamily')) === 'My Mono' && first(getComputedStyle(tree).fontFamily) === 'My UI' && css('p', 'fontSize') === '14px');
+
+  // Without a community theme come the colours of Obsidian's own, as part of its look.
+  const bg = () => getComputedStyle(document.body).backgroundColor, side = () => getComputedStyle($('side')).backgroundColor;
+  looks({cssTheme: '', theme: 'obsidian', accentColor: '#8176d5'});
+  await until('default theme, dark', () => bg() === 'rgb(28, 28, 28)' && side() === 'rgb(40, 40, 40)' && css('p', 'color') === 'rgb(218, 218, 218)');
+  ui.look = false; ui.theme = 'dark'; restyle(tab.space.look); await until('own colours without the look', () => bg() === 'rgb(23, 27, 29)');
+  ui.look = true; ui.theme = null; restyle(tab.space.look); await until('and back', () => bg() === 'rgb(28, 28, 28)');
+  looks({theme: 'moonstone'}); await until('default theme, light', () => bg() === 'rgb(255, 255, 255)' && side() === 'rgb(246, 246, 246)');
 });

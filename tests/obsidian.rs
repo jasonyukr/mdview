@@ -333,8 +333,10 @@ fn community_theme() {
     set(r#"{"cssTheme":"My Theme","enabledCssSnippets":["s"]}"#);
     let a = mdview::vault::appearance(&t.0);
     assert_eq!((&a["themed"], &a["css"]), (&true.into(), &vec!["a{}", "b{}"].into()));
+    assert_eq!(a["stock"], false);
     set(r#"{"cssTheme":"","enabledCssSnippets":["s"]}"#);
-    assert_eq!(mdview::vault::appearance(&t.0)["themed"], false);
+    let a = mdview::vault::appearance(&t.0);
+    assert_eq!((&a["themed"], &a["stock"]), (&false.into(), &true.into()));
     set(r#"{"cssTheme":"../../x"}"#);
     assert_eq!(mdview::vault::appearance(&t.0)["themed"], false);
 }
@@ -343,6 +345,7 @@ fn community_theme() {
 fn settings_default_like_obsidian() {
     let (t, _) = vault(&[("a.md", "x")]);
     std::fs::remove_dir_all(t.0.join(".obsidian")).unwrap();
+    assert_eq!(mdview::vault::appearance(&t.0)["stock"], false);
     let p = mdview::vault::Prefs::read(&t.0);
     assert_eq!(p, Vault::open(&t.0).prefs);
     assert!(p.readable_line_length && p.show_inline_title && p.show_properties && p.show_indent_guide && p.fold_heading && p.fold_indent);

@@ -211,6 +211,7 @@ pub fn read_text(p: &Path) -> std::io::Result<String> {
 
 /// Look and feel chosen in Obsidian: base theme, fonts, accent, community theme and the enabled CSS
 /// snippets. `css` holds the theme, if any, and then the snippets, which may override it.
+/// `themed` says that there is a community theme, `stock` that Obsidian uses its default one.
 pub fn appearance(root: &Path) -> serde_json::Value {
     let dir = root.join(".obsidian");
     let mut a: serde_json::Value = std::fs::read(dir.join("appearance.json"))
@@ -221,6 +222,8 @@ pub fn appearance(root: &Path) -> serde_json::Value {
     let theme = a["cssTheme"].as_str().filter(|n| !n.is_empty() && !n.contains('/'));
     let theme = theme.and_then(|n| read_text(&dir.join(format!("themes/{n}/theme.css"))).ok());
     a["themed"] = theme.is_some().into();
+    // Obsidian's own theme is part of the program, so its colours are in style.css.
+    a["stock"] = (theme.is_none() && dir.is_dir()).into();
     let snippets = a["enabledCssSnippets"]
         .as_array()
         .into_iter()

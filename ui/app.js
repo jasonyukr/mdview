@@ -73,7 +73,7 @@ function look() {
   set('--mv-tab', ob.view?.tabSize); document.body.classList.toggle('readable', !!ob.view?.readableLineLength);
   set('--fs', size() + 'px'); set('--accent', ob.accentColor);
   set('--text-font', quote(ob.textFontFamily)); set('--mono-font', quote(ob.monospaceFontFamily)); set('--ui-font', quote(ob.interfaceFontFamily));
-  document.body.classList.toggle('themed', !!ob.themed);
+  document.body.classList.toggle('themed', !!ob.themed); root.classList.toggle('stock', !!ob.stock);
   document.body.classList.toggle('noside', !sideOn());
   document.body.classList.toggle('noaside', !ui.aside);
   regrowSoon();
@@ -795,7 +795,7 @@ let asking = null; // "pdf" or "html" while the question is on screen
 /** Asks what the file should contain, if there is a choice. The answers are kept for the next time. */
 function ask(kind) {
   const o = tab.space.look, n = (o.css || []).length - (o.themed ? 1 : 0), outline = kind === 'html' && toc.length > 0;
-  const styled = o.themed || ['theme', 'accentColor', 'baseFontSize', 'textFontFamily', 'monospaceFontFamily', 'interfaceFontFamily'].some(k => o[k]);
+  const styled = o.themed || o.stock || ['theme', 'accentColor', 'baseFontSize', 'textFontFamily', 'monospaceFontFamily', 'interfaceFontFamily'].some(k => o[k]);
   if (!n && !outline && !styled) return ipc('export', kind, title(cur.path));
   asking = kind;
   $('ask-title').textContent = 'Export to ' + kind.toUpperCase(); $('ask-note').textContent = title(cur.path);

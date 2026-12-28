@@ -67,5 +67,7 @@ test(async () => {
   cover(); send('pdf'); await until('a failed pdf is reported', () => /^The note could not be saved/.test($('cover').textContent) && !exporting, 30000);
   cover(); await go('pic.svg'); cmd('html'); cmd('pdf'); await wait(200); await until('no question for them', () => !asks()); await until('attachments are not exported', over);
   outside('no snippets'); await until('snippets are gone', () => !tab.space.look.css.length);
-  await go('Bad.md'); const m = told.length; cmd('html'); await until('no question without a choice', () => !asks() && told.length > m && !exporting, 30000);
+  await go('Bad.md'); cmd('html'); await until("Obsidian's default theme is a choice", () => asks() && row('with-look') && !row('snippets') && !row('outline')); answer(0);
+  tab.space.look.stock = false; // as in a folder that Obsidian never opened
+  const m = told.length; cmd('html'); await until('no question without a choice', () => !asks() && told.length > m && !exporting, 30000);
 });
