@@ -377,7 +377,7 @@ impl App {
             }
             None => export::download(u),
         };
-        let files: Vec<_> = urls.par_iter().map(get).collect();
+        let files: Vec<_> = urls.par_iter().map(|u| get(u).map(export::compact)).collect();
         let missing = files.iter().filter(|f| f.is_none()).count();
         let r = match (m["html"].as_str(), m["token"].as_str().filter(|t| !t.is_empty())) {
             (Some(html), Some(token)) => export::save(&path, html, token, &files).map_err(|e| e.to_string()),

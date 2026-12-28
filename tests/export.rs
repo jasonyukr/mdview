@@ -1,5 +1,5 @@
 //! What `src/export.rs` writes.
-use mdview::export::{Resource, download, fill, read, save, with_extension};
+use mdview::export::{Resource, compact, download, fill, read, save, with_extension};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -112,5 +112,68 @@ fn failed_downloads_are_not_embedded() {
     assert_eq!(download(&serve("302 Found\r\nLocation: file:///etc/hosts", b"")), None);
     for u in ["file:///etc/hosts", "-o/tmp/x", "ftp://127.0.0.1/x", ""] {
         assert_eq!(download(u), None, "{u}");
+    }
+}
+
+/// A PNG of 64 by 48 pixels with a pattern, and its pixels.
+fn picture(kind: png::ColorType, set: impl Fn(&mut png::Info)) -> (Vec<u8>, Vec<u8>) {
+    let px: Vec<u8> = (0..64 * 48 * kind.samples()).map(|i| (i / 7 * 40 % 256) as u8).collect();
+    let (mut out, mut info) = (vec![], png::Info::with_size(64, 48));
+    (info.color_type, info.bit_depth) = (kind, png::BitDepth::Eight);
+    set(&mut info);
+    // Stored without compression, so that WebP is always smaller.
+    let mut e = png::Encoder::with_info(&mut out, info).unwrap();
+    e.set_compression(png::Compression::NoCompression);
+    e.write_header().unwrap().write_image_data(&px).unwrap();
+    (out, px)
+}
+
+#[test]
+fn png_pictures_shrink_without_a_change() {
+    use png::ColorType::{Grayscale, GrayscaleAlpha, Rgb, Rgba};
+    for kind in [Rgb, Rgba, Grayscale, GrayscaleAlpha] {
+        let (png, px) = picture(kind, |_| ());
+        let (mime, w) = compact(("image/png".into(), png.clone()));
+        assert_eq!(mime, "image/webp");
+        assert!(w.len() < png.len() / 2, "{kind:?} {}", w.len());
+        let d = webp::Decoder::new(&w).decode().unwrap();
+        assert_eq!((d.width(), d.height()), (64, 48));
+        let n = if d.is_alpha() { 4 } else { 3 };
+        for (i, (got, was)) in d.chunks(n).zip(px.chunks(kind.samples())).enumerate() {
+            let want = match *was {
+                [g] => vec![g, g, g, 255],
+                [g, a] => vec![g, g, g, a],
+                [r, g, b] => vec![r, g, b, 255],
+                _ => was.to_vec(),
+            };
+            // What is fully transparent has no colour to keep.
+            assert!(want[3] == 0 || got[..3] == want[..3], "{kind:?} pixel {i}");
+            assert_eq!(got.get(3).copied().unwrap_or(255), want[3], "{kind:?} pixel {i}");
+        }
+    }
+}
+
+#[test]
+fn a_colour_profile_and_exif_stay() {
+    let (png, _) = picture(png::ColorType::Rgba, |i| {
+        i.icc_profile = Some(b"the profile"[..].into());
+        i.exif_metadata = Some(b"the turn"[..].into());
+    });
+    let (mime, w) = compact(("image/png".into(), png));
+    assert_eq!(mime, "image/webp");
+    assert_eq!(w.len() as u32 - 8, u32::from_le_bytes(w[4..8].try_into().unwrap()));
+    let has = |s: &[u8]| w.windows(s.len()).any(|x| x == s);
+    assert!(has(b"ICCP\x0b\0\0\0the profile\0") && has(b"EXIF\x08\0\0\0the turn"));
+    assert_eq!(webp::BitstreamFeatures::new(&w).map(|f| (f.width(), f.height(), f.has_alpha())), Some((64, 48, true)));
+}
+
+#[test]
+fn other_files_are_embedded_as_they_are() {
+    let own_gamma = picture(png::ColorType::Rgb, |i| i.source_gamma = Some(png::ScaledFloat::new(1.0))).0;
+    let mut cut = picture(png::ColorType::Rgb, |_| ()).0;
+    cut.truncate(cut.len() / 2);
+    for b in [&b"abc"[..], b"", b"\xff\xd8\xff\xe0", &own_gamma, &cut] {
+        let r: Resource = ("image/x".into(), b.to_vec());
+        assert_eq!(compact(r.clone()), r);
     }
 }

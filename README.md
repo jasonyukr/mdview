@@ -30,7 +30,7 @@ The sliders button at the top right turns Obsidian's look (theme, fonts, text si
 
 Very long notes stay smooth because only the part near the screen is drawn. Notes styled with CSS counters or columns are always drawn whole, since they need every block.
 
-⌘P exports a note to a single HTML file and ⇧⌘P to PDF. The PDF is always light, with everything unfolded. The HTML contains all it shows: styles, pictures (also those from the web), audio, video and PDFs, and if you want an outline on the right. For both you can choose whether Obsidian's look and your CSS snippets apply, whatever is on screen. In both, links to other notes become plain text. On Linux, links in a PDF cannot be clicked, because WebKitGTK leaves them out.
+⌘P exports a note to a single HTML file and ⇧⌘P to PDF. The PDF is always light, with everything unfolded. The HTML contains all it shows: styles, pictures (also those from the web), audio, video and PDFs, and if you want an outline on the right. PNG pictures go in as lossless WebP, which looks the same and is usually less than half the size. For both you can choose whether Obsidian's look and your CSS snippets apply, whatever is on screen. In both, links to other notes become plain text. On Linux, links in a PDF cannot be clicked, because WebKitGTK leaves them out.
 
 Search takes several words, `"exact phrases"`, `path:`, `file:`, `tag:` and `-not`. Hovering over a link previews the note or section it leads to.
 
@@ -56,4 +56,4 @@ Not supported: plugins (Dataview etc.), Canvas, editing.
 `src/vault.rs` index, links, search · `src/render.rs` Markdown to HTML · `src/export.rs` HTML export · `src/pdf.rs`, `src/pdf_linux.rs` PDF · `src/platform.rs` per-OS paths and file opening · `src/main.rs` window and local API · `ui/` interface
 
 ## Licence
-mdview is under the [MIT licence](LICENSE). It includes [Lucide](https://lucide.dev) icons (ISC) and [Mermaid](https://mermaid.js.org) (MIT); their licences are in `assets/`.
+mdview is under the [MIT licence](LICENSE). It includes [Lucide](https://lucide.dev) icons (ISC), [Mermaid](https://mermaid.js.org) (MIT) and [libwebp](https://developers.google.com/speed/webp) (BSD); their licences are in `assets/`.

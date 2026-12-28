@@ -56,6 +56,69 @@ pub fn save(path: &Path, html: &str, token: &str, resources: &[Option<Resource>]
     write().inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
 
+/// A PNG as WebP when that is smaller, usually by half or more; every pixel that shows stays the same.
+/// Anything else, and a PNG that WebP cannot hold exactly, is left as it is.
+pub fn compact(r: Resource) -> Resource {
+    match to_webp(&r.1) {
+        Some(w) if w.len() < r.1.len() => ("image/webp".into(), w),
+        _ => r,
+    }
+}
+
+fn to_webp(data: &[u8]) -> Option<Vec<u8>> {
+    use png::{BitDepth, ColorType, Decoder, Transformations};
+    let mut d = Decoder::new(std::io::Cursor::new(data));
+    d.set_transformations(Transformations::EXPAND);
+    let mut r = d.read_info().ok()?;
+    let i = r.info();
+    let (w, h) = (i.width, i.height);
+    // Colours measured in a way of their own would need converting.
+    let odd_colours = i.srgb.is_none() && i.icc_profile.is_none() && (i.gama_chunk.is_some_and(|g| (g.into_value() - 0.45455).abs() > 0.001));
+    if i.animation_control.is_some() || i.bit_depth == BitDepth::Sixteen || odd_colours || w.max(h) > 16383 || u64::from(w) * u64::from(h) > 50_000_000 {
+        return None;
+    }
+    let mut px = vec![0; r.output_buffer_size()?];
+    let kind = r.next_frame(&mut px).ok()?.color_type;
+    r.finish().ok()?;
+    let (alpha, px) = match kind {
+        ColorType::Rgb => (false, px),
+        ColorType::Rgba => (true, px),
+        ColorType::Grayscale => (false, px.iter().flat_map(|&g| [g; 3]).collect()),
+        ColorType::GrayscaleAlpha => (true, px.as_chunks().0.iter().flat_map(|&[g, a]| [g, g, g, a]).collect()),
+        ColorType::Indexed => return None,
+    };
+    let e = if alpha { webp::Encoder::from_rgba(&px, w, h) } else { webp::Encoder::from_rgb(&px, w, h) };
+    let out = e.encode_simple(true, 75.0).ok()?;
+    let i = r.info();
+    Some(with_metadata(&out, (w, h), alpha, i.icc_profile.as_deref(), i.exif_metadata.as_deref()))
+}
+
+/// Adds the colour profile and the EXIF data, which can say how the picture is turned.
+fn with_metadata(webp: &[u8], (w, h): (u32, u32), alpha: bool, icc: Option<&[u8]>, exif: Option<&[u8]>) -> Vec<u8> {
+    if icc.is_none() && exif.is_none() {
+        return webp.to_vec();
+    }
+    let mut out = b"RIFF\0\0\0\0WEBP".to_vec();
+    let mut chunk = |id: &[u8; 4], b: &[u8]| {
+        out.extend(id);
+        out.extend((b.len() as u32).to_le_bytes());
+        out.extend(b);
+        out.resize(out.len().next_multiple_of(2), 0);
+    };
+    let mut head = vec![(icc.is_some() as u8) << 5 | (alpha as u8) << 4 | (exif.is_some() as u8) << 3, 0, 0, 0];
+    head.extend(&(w - 1).to_le_bytes()[..3]);
+    head.extend(&(h - 1).to_le_bytes()[..3]);
+    chunk(b"VP8X", &head);
+    icc.iter().for_each(|b| chunk(b"ICCP", b));
+    // The encoder writes one chunk, "VP8L", after its header of 12 bytes and the chunk's own 8.
+    let len = u32::from_le_bytes([webp[16], webp[17], webp[18], webp[19]]) as usize;
+    chunk(b"VP8L", &webp[20..20 + len]);
+    exif.iter().for_each(|b| chunk(b"EXIF", b));
+    let len = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&len.to_le_bytes());
+    out
+}
+
 /// Keeps a media type from a server from breaking out of the attribute it is written into.
 fn clean_mime(s: &str) -> Option<String> {
     let m = s.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
