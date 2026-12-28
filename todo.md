@@ -10,7 +10,7 @@ In priority order. macOS comes first, and CSS support must not regress.
   - ⌘T, ⌘W, ⇧⌘[ and ⇧⌘], ⌘1–9; ⌘W closes the window on the last tab
   - Each tab keeps its own history and scroll position, and may belong to a different vault or loose file
 - [x] **Remember the window** size and position; fall back safely when that display is gone
-- [x] **Restore open tabs** on launch after quitting; closing the window closes them
+- [x] **Start with an empty tab**, as browsers do; tabs are not restored
 - [x] **PDFs and other attachments in the sidebar**: PDFs, images, audio and video open inside the app, as in Obsidian; other files open in their own app
 - [x] **Callout icons**, including `--callout-icon` and the fold arrow
 - [x] **Drag and drop** says what a drop will do, and names files that cannot be opened

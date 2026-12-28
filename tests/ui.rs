@@ -294,38 +294,21 @@ fn exports() {
     }
 }
 
+/// Without a file the app starts with the vault and an empty tab, however it ended before.
 #[test]
-fn tabs_come_back() {
+fn starts_empty() {
     let t = sample();
-    let list = |names: &[&str]| names.iter().map(|n| serde_json::json!({"path": t.path(n), "y": 0})).collect::<Vec<_>>();
-    let state = |active: usize, names: &[&str]| t.write("state.json", &serde_json::json!({"tabs": {"active": active, "list": list(names)}}).to_string());
-    state(3, &["v/Two.md", "v/Gone.md", "w/Beta.md", "v/One.md", "loose/Loose.md"]);
-    assert_eq!(rerun(&t, &[]), "Two.md Beta.md *One.md Loose.md side=true y=0");
-    assert_eq!(rerun(&t, &[]), "Two.md Beta.md *One.md Loose.md side=true y=640");
-    assert_eq!(rerun(&t, &[]), "Two.md Beta.md *One.md Loose.md side=true y=640");
-    assert_eq!(rerun(&t, &["v/Three.md"]), "Two.md Beta.md One.md Loose.md *Three.md side=true y=0");
-    assert_eq!(rerun(&t, &["loose/Loose.md"]), "Two.md Beta.md One.md Three.md *Loose.md side=false y=0");
+    // Older versions kept a list of tabs.
+    let old = serde_json::json!({"active": 0, "list": [{"path": t.path("v/Two.md"), "y": 0}]});
+    t.write("state.json", &serde_json::json!({"vault": t.path("v"), "tabs": old}).to_string());
+    run(&t, "empty", &[], |_| {});
+    run(&t, "empty", &[], |_| {});
+    // Files given at launch open alone, and a folder shows the note last read there.
+    assert_eq!(rerun(&t, &["v/Two.md"]), "*Two.md side=true y=0");
+    assert_eq!(rerun(&t, &["v"]), "*Two.md side=true y=0");
+    assert_eq!(rerun(&t, &["loose/Loose.md"]), "*Loose.md side=false y=0");
     t.write("state.json", "not json");
     assert_eq!(rerun(&t, &["loose/Loose.md"]), "*Loose.md side=false y=0");
-}
-
-/// The close button closes all tabs, as in a browser; quitting keeps them.
-#[test]
-fn closing_the_window() {
-    let t = sample();
-    let list: Vec<_> = ["v/One.md", "v/Two.md"].iter().map(|n| serde_json::json!({"path": t.path(n), "y": 0})).collect();
-    let state = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(t.path("state.json")).unwrap()).unwrap();
-    for (how, left) in [("quit", 2), ("pressclose", 0), ("shut", 0)] {
-        t.write("state.json", &serde_json::json!({"vault": t.path("v"), "tabs": {"active": 1, "list": list}}).to_string());
-        run(&t, &format!("close_{how}"), &[], |_| {});
-        assert_eq!(state()["tabs"]["list"].as_array().unwrap().len(), left, "{how}");
-    }
-    // The vault is there, but no note is open.
-    run(&t, "empty", &[], |_| {});
-    assert_eq!(state()["tabs"]["list"].as_array().unwrap().len(), 1);
-    // Files given at launch open alone.
-    t.write("state.json", &serde_json::json!({"vault": t.path("v"), "tabs": {"active": 0, "list": []}}).to_string());
-    assert_eq!(rerun(&t, &["v/Two.md"]), "*Two.md side=true y=0");
 }
 
 /// `MDVIEW_BENCH=<vault> cargo test --release --features ui-test --test ui -- --ignored --nocapture`

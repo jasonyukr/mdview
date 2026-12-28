@@ -31,11 +31,6 @@ enum Msg {
     Title(String),
     PickFolder,
     Quit,
-    /// Close the window and all its tabs, so that the next launch starts without any.
-    Shut,
-    /// Click the window's close button.
-    #[cfg(feature = "ui-test")]
-    PressClose,
     Open(PathBuf),
     /// Launched again, perhaps with something to open.
     #[cfg(not(target_os = "macos"))]
@@ -97,8 +92,6 @@ struct App {
     docs: Mutex<VecDeque<(u64, Arc<Doc>)>>,
     next_doc: AtomicU64,
     search: AtomicU64,
-    /// Tabs open when the app last quit: `{path, y}`.
-    tabs: Vec<Value>,
     config: Mutex<Value>,
     config_path: PathBuf,
     nonce: String,
@@ -106,8 +99,6 @@ struct App {
     target: Mutex<Option<PathBuf>>,
     /// A file dialog is open.
     asking: AtomicBool,
-    /// The window was closed with its tabs; what the page still reports about them is too late.
-    shut: AtomicBool,
     proxy: Mutex<EventLoopProxy<Msg>>,
 }
 
@@ -405,14 +396,6 @@ impl App {
         }
     }
 
-    /// Forgets the open tabs, as closing a browser window does.
-    fn shut(&self) {
-        self.save(|c| {
-            self.shut.store(true, Ordering::SeqCst);
-            c["tabs"] = json!({"active": 0, "list": []});
-        });
-    }
-
     fn save_window(&self, w: &Window) {
         if w.fullscreen().is_some() || w.is_minimized() {
             return;
@@ -455,7 +438,7 @@ impl App {
             return self.page();
         }
         if path == "/api/boot" {
-            return ok_json(json!({"vaults": obsidian_vaults(), "ui": self.config.lock().unwrap()["ui"], "tabs": self.tabs.len()}));
+            return ok_json(json!({"vaults": obsidian_vaults(), "ui": self.config.lock().unwrap()["ui"]}));
         }
         if path == "/api/opens" {
             let mut o = self.opens.lock().unwrap();
@@ -469,15 +452,6 @@ impl App {
         }
         if path == "/api/icon" {
             return mdview::icon(arg("n")).map_or_else(gone, |s| reply("text/plain; charset=utf-8", s));
-        }
-        if path == "/api/restore" {
-            let Some(tab) = self.tabs.get(num("i") as usize) else { return gone() };
-            let Ok(path) = Path::new(tab["path"].as_str().unwrap_or("")).canonicalize() else { return gone() };
-            let (space, note, stale) = self.space_for(&path);
-            if stale {
-                self.refresh(&space);
-            }
-            return ok_json(json!({"space": space.id, "note": note, "y": tab["y"]}));
         }
         if let Some((id, rel)) = path.strip_prefix("/file/").and_then(|p| p.split_once('/')) {
             let space = id.parse().ok().and_then(|id| self.space(id));
@@ -565,9 +539,6 @@ impl App {
             "zoom" => self.send(Msg::Zoom),
             "title" => self.send(Msg::Title(arg.to_owned())),
             "quit" => self.send(Msg::Quit),
-            "shut" => self.send(Msg::Shut),
-            #[cfg(feature = "ui-test")]
-            "pressclose" => self.send(Msg::PressClose),
             "pick" => self.send(Msg::PickFolder),
             "vault" => self.open(Path::new(arg), true),
             "export" => self.send(Msg::Export(if arg == "pdf" { "pdf" } else { "html" }, m["value"].as_str().unwrap_or("Note").to_owned())),
@@ -588,11 +559,6 @@ impl App {
                 dragged(e).into_iter().for_each(|m| self.send(m));
             }
             "close" => self.close(space),
-            "tabs" => self.save(|c| {
-                if !self.shut.load(Ordering::SeqCst) {
-                    c["tabs"] = m["value"].clone();
-                }
-            }),
             "ui" => self.save(|c| c["ui"] = m["value"].clone()),
             "url" => {
                 let scheme = arg.split(':').next().unwrap_or("").to_ascii_lowercase();
@@ -746,21 +712,8 @@ fn serve_file(v: &Vault, rel: &str, req: &Request<Vec<u8>>) -> Res {
 /// What to show at launch.
 enum Start {
     Path(PathBuf),
-    /// The saved tabs, beginning with the one that was in front.
-    Tabs(usize),
-    /// A vault with an empty tab, after the window was closed.
+    /// A vault with an empty tab, as a browser starts.
     Empty(PathBuf),
-}
-
-/// Saved tabs whose note still exists, and which of them was in front.
-fn saved_tabs(saved: &Value) -> (Vec<Value>, usize) {
-    let all = saved["list"].as_array().map_or(&[][..], Vec::as_slice);
-    let front = saved["active"].as_u64().unwrap_or(0) as usize;
-    let there = |t: &&Value| t["path"].as_str().is_some_and(|p| Path::new(p).is_file());
-    let before = all.iter().take(front).filter(there).count();
-    let tabs: Vec<Value> = all.iter().filter(there).cloned().collect();
-    let front = before.min(tabs.len().saturating_sub(1));
-    (tabs, front)
 }
 
 const MIN_SIZE: (f64, f64) = (560.0, 360.0);
@@ -919,17 +872,11 @@ fn main() {
         .unwrap_or_else(|| json!({}));
     let mut seed = [0u8; 16];
     getrandom::fill(&mut seed).expect("system randomness");
-    let (tabs, front) = saved_tabs(&config["tabs"]);
     let first = if let Some(p) = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.exists()) {
         Some(Start::Path(p))
-    } else if !tabs.is_empty() {
-        Some(Start::Tabs(front))
     } else {
         let last = config["vault"].as_str().map(PathBuf::from).filter(|p| p.is_dir());
-        let vault = last.or_else(|| obsidian_vaults().first().map(PathBuf::from));
-        // Not when the notes of the saved tabs are just gone, nor on the very first launch.
-        let none = config["tabs"]["list"].as_array().is_some_and(Vec::is_empty);
-        vault.map(if none { Start::Empty } else { Start::Path })
+        last.or_else(|| obsidian_vaults().first().map(PathBuf::from)).map(Start::Empty)
     };
     let app = Arc::new(App {
         spaces: Mutex::default(),
@@ -939,12 +886,10 @@ fn main() {
         docs: Mutex::default(),
         next_doc: AtomicU64::new(0),
         search: AtomicU64::new(0),
-        tabs,
         config: Mutex::new(config.clone()),
         config_path,
         target: Mutex::default(),
         asking: AtomicBool::new(false),
-        shut: AtomicBool::new(false),
         nonce: seed.iter().map(|b| format!("{b:02x}")).collect(),
         proxy: Mutex::new(proxy.clone()),
     });
@@ -958,7 +903,6 @@ fn main() {
             let space = p.canonicalize().ok().map(|p| app.space_for(&p).0);
             app.request(space.map(|s| json!({"space": s.id, "empty": true})));
         }
-        Start::Tabs(front) => app.request(Some(json!({"restore": front}))),
     };
     if std::env::args_os().len() > 1 || !cfg!(target_os = "macos") {
         if let Some(s) = fallback.take() {
@@ -1065,10 +1009,7 @@ fn main() {
                 *flow = ControlFlow::WaitUntil(t);
             }
             Event::NewEvents(StartCause::Init) => {}
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                app.shut();
-                *flow = ControlFlow::Exit;
-            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             #[cfg(target_os = "macos")]
             Event::Opened { urls } => {
                 for p in urls.iter().filter_map(|u| u.to_file_path().ok()) {
@@ -1095,24 +1036,6 @@ fn main() {
                 }
                 Msg::Ready => {}
                 Msg::Quit => *flow = ControlFlow::Exit,
-                Msg::Shut => {
-                    app.shut();
-                    *flow = ControlFlow::Exit;
-                }
-                #[cfg(all(feature = "ui-test", target_os = "macos"))]
-                Msg::PressClose => {
-                    use tao::platform::macos::WindowExtMacOS;
-                    let w = window.ns_window().cast::<objc2::runtime::AnyObject>();
-                    let none: Option<&objc2::runtime::AnyObject> = None;
-                    // SAFETY: the window is alive, and this is the main thread.
-                    unsafe { objc2::msg_send![&*w, performClose: none] }
-                }
-                #[cfg(all(feature = "ui-test", not(target_os = "macos")))]
-                Msg::PressClose => {
-                    use gtk::prelude::GtkWindowExt;
-                    use tao::platform::unix::WindowExtUnix;
-                    window.gtk_window().close();
-                }
                 Msg::Js(s) => {
                     let _ = webview.evaluate_script(&format!("window.app&&{s}"));
                 }
@@ -1195,18 +1118,6 @@ mod tests {
 
     const fn area(x: f64, y: f64, w: f64, h: f64) -> Area {
         Area { x, y, w, h }
-    }
-
-    #[test]
-    fn saved_tabs_skip_missing_notes() {
-        let (a, b) = (env!("CARGO_MANIFEST_DIR").to_owned() + "/README.md", env!("CARGO_MANIFEST_DIR").to_owned() + "/todo.md");
-        let saved = json!({"active": 2, "list": [{"path": a}, {"path": "/no/such.md"}, {"path": b}, {"y": 1}]});
-        let (tabs, front) = saved_tabs(&saved);
-        assert_eq!((tabs.len(), front), (2, 1));
-        assert_eq!(tabs[front]["path"], b);
-        // The front note itself is gone, or nothing usable was saved.
-        assert_eq!(saved_tabs(&json!({"active": 1, "list": [{"path": a}, {"path": "/no/such.md"}]})).1, 0);
-        assert_eq!(saved_tabs(&json!("junk")), (vec![], 0));
     }
 
     fn sent(e: DragDropEvent) -> Vec<String> {
