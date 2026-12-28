@@ -1,6 +1,6 @@
 # mdview
 
-A fast, read-only viewer for Obsidian vaults on macOS, with a Linux port in progress. Rust does the indexing, parsing, search, math and highlighting; the system WebKit view draws the page.
+A fast, read-only viewer for Obsidian vaults on macOS and Linux. Rust does the indexing, parsing, search, math and highlighting; the system WebKit view draws the page.
 
 **macOS** (14.4 or later)
 
@@ -8,7 +8,7 @@ A fast, read-only viewer for Obsidian vaults on macOS, with a Linux port in prog
     ./bundle.sh                 # or only build mdview.app here
     ./release.sh                # or a zip to hand out, in dist/
 
-**Linux** (written but not yet compiled or tested; needs WebKitGTK 4.1, ideally 2.44 or later)
+**Linux** (X11 or Wayland; tested with WebKitGTK 2.54; needs its 4.1 API, which Enterprise Linux 9 does not package)
 
     # Debian/Ubuntu
     sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
@@ -17,14 +17,14 @@ A fast, read-only viewer for Obsidian vaults on macOS, with a Linux port in prog
     ./install-linux.sh          # installs into ~/.local
 
 It opens the last vault, or Obsidian's most recent one; `mdview <folder or note>` opens another. A note outside any vault opens with its neighbours and the files it links to, using your last vault's look and snippets; the sidebar starts hidden there.
-Files opened from Finder or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser.
+Files opened from Finder or a Linux file manager, or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser.
 PDFs, images, audio and video appear in the sidebar too and open inside the app; `![[file.pdf#page=3]]` embeds a PDF.
 
 The sliders button at the top right turns Obsidian's look (theme, fonts, text size, accent colour) and your CSS snippets on or off.
 
 Very long notes stay smooth because only the part near the screen is drawn. Notes styled with CSS counters or columns are always drawn whole, since they need every block.
 
-⌘P exports a note to a single HTML file and ⇧⌘P to PDF. The PDF is always light, with everything unfolded. The HTML contains all it shows: styles, pictures (also those from the web), audio, video and PDFs, and if you want an outline on the right. For both you can choose whether Obsidian's look and your CSS snippets apply, whatever is on screen. In both, links to other notes become plain text. On Linux, Ctrl+Shift+P opens the print dialog, which can save a PDF.
+⌘P exports a note to a single HTML file and ⇧⌘P to PDF. The PDF is always light, with everything unfolded. The HTML contains all it shows: styles, pictures (also those from the web), audio, video and PDFs, and if you want an outline on the right. For both you can choose whether Obsidian's look and your CSS snippets apply, whatever is on screen. In both, links to other notes become plain text. On Linux, links in a PDF cannot be clicked, because WebKitGTK leaves them out.
 
 Search takes several words, `"exact phrases"`, `path:`, `file:`, `tag:` and `-not`. Hovering over a link previews the note or section it leads to.
 
@@ -47,6 +47,6 @@ A `<style>` block inside a note applies to that note only. Scripts never run.
 Not supported: plugins (Dataview etc.), Canvas, editing.
 
 ## Layout
-`src/vault.rs` index, links, search · `src/render.rs` Markdown to HTML · `src/export.rs` HTML export · `src/pdf.rs` PDF on macOS · `src/platform.rs` per-OS paths and file opening · `src/main.rs` window and local API · `ui/` interface
+`src/vault.rs` index, links, search · `src/render.rs` Markdown to HTML · `src/export.rs` HTML export · `src/pdf.rs`, `src/pdf_linux.rs` PDF · `src/platform.rs` per-OS paths and file opening · `src/main.rs` window and local API · `ui/` interface
 
 Includes [Lucide](https://lucide.dev) icons (ISC) and [Mermaid](https://mermaid.js.org) (MIT); their licences are in `assets/`.

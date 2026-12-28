@@ -48,15 +48,18 @@ In priority order. macOS comes first, and CSS support must not regress.
 
 ## 4. Linux
 
-- [ ] First compile of the port, using `linux/Dockerfile`
-- [ ] Run the tests there, including the case-sensitive file name test
-- [ ] Check the window on X11 and Wayland, the Ctrl shortcuts, exporting, and opening and revealing files
-- [ ] Test `install-linux.sh`, then remove the "not yet tested" note from the README
+- [x] First compile of the port, using `linux/Dockerfile`
+- [x] Run the tests there, including the case-sensitive file name test
+- [x] Check the window on X11 and Wayland, the Ctrl shortcuts and exporting
+- [x] Drag and drop of files
+- [ ] Check on a real desktop: opening web links, attachments and Obsidian from the app
+- [x] Test `install-linux.sh`
+- [x] Files opened while mdview runs go to its window, as on macOS
 
 ## 5. Sharing with others
 
 - [ ] Developer ID signing and notarisation: `release.sh` does both once there is a Developer ID certificate; until then the app is only signed for local use
-- [ ] Release builds: `./release.sh` works for macOS (Apple silicon); the Linux half and `.github/workflows/release.yml` still need a first run
+- [ ] Release builds: `./release.sh` works for macOS (Apple silicon) and Linux; `.github/workflows/release.yml` still needs a first run
 - [ ] Choose a licence
 
 ## Not planned

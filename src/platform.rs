@@ -55,6 +55,34 @@ mod os {
             home().join("snap/obsidian/current/.config/obsidian/obsidian.json"),
         ]
     }
+    /// macOS never starts an app twice and hands it the files to open; here a socket beside the state
+    /// file does that. False if a running app took over the path; else `heard` gets those of later
+    /// launches, which are empty when there is nothing to open.
+    pub fn first(state: &Path, path: Option<&Path>, heard: impl Fn(PathBuf) + Send + 'static) -> bool {
+        use std::io::{Read, Write};
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let at = state.with_extension("sock");
+        if let Ok(mut s) = UnixStream::connect(&at) {
+            let path = path.and_then(|p| p.canonicalize().ok()).unwrap_or_default();
+            return s.write_all(path.as_os_str().as_bytes()).is_err();
+        }
+        // Nobody listens any more, so what is left there is from an app that has ended.
+        let _ = std::fs::remove_file(&at);
+        let _ = std::fs::create_dir_all(at.parent().unwrap_or(&at));
+        if let Ok(l) = UnixListener::bind(&at) {
+            std::thread::spawn(move || {
+                for mut s in l.incoming().flatten() {
+                    let mut b = vec![];
+                    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    if s.read_to_end(&mut b).is_ok() {
+                        heard(std::ffi::OsString::from_vec(b).into());
+                    }
+                }
+            });
+        }
+        true
+    }
     pub fn open(target: &std::ffi::OsStr) {
         let mut c = Command::new("xdg-open");
         c.arg(target);
@@ -79,6 +107,8 @@ pub use os::*;
 #[cfg(feature = "ui-test")]
 #[allow(unused_imports, dead_code)]
 mod test {
+    #[cfg(not(target_os = "macos"))]
+    pub use super::os::first;
     pub use super::os::{NAME, config_dir, obsidian_configs, open as _, reveal as _};
     pub fn open(target: &std::ffi::OsStr) {
         eprintln!("page: OPEN {}", target.to_string_lossy());

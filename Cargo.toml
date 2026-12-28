@@ -40,6 +40,11 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSString", "NSURL"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"] }
 
+# The versions wry uses; only for saving PDFs.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+gtk = "0.19"
+webkit2gtk = "3"
+
 [profile.release]
 lto = "thin"
 codegen-units = 4

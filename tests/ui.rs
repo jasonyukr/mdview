@@ -154,6 +154,23 @@ fn tabs() {
     run(&t, "tabs", &[t.path("v/One.md")], |_| {});
 }
 
+/// Opening a file from the file manager while the app runs. macOS does this by itself.
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn launched_again() {
+    let t = sample();
+    run(&t, "again", &[t.path("v/One.md")], |s| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_mdview"));
+        c.env("MDVIEW_CONFIG", t.path("state.json")).args((s != "nothing").then(|| t.path(s)));
+        let mut second = Running(c.spawn().unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while second.0.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "the second launch keeps running");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+}
+
 #[test]
 fn drops() {
     let t = sample();
@@ -261,7 +278,8 @@ fn exports() {
     let pages = text.split("/Type /Page").skip(1).filter(|s| !s.starts_with('s')).count();
     assert!((3..12).contains(&pages), "{pages} pages");
     // Links to the web work; none lead back into the app.
-    assert!(text.contains("(https://example.com/x)") && !text.contains("mdview://"));
+    // WebKitGTK writes no links at all.
+    assert!(!text.contains("mdview://") && (cfg!(not(target_os = "macos")) || text.contains("(https://example.com/x)")));
     let left: Vec<_> = std::fs::read_dir(t.path("out")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains(".part")).collect();
     assert!(left.is_empty(), "{left:?}");
     if let Some(keep) = std::env::var_os("MDVIEW_KEEP").map(PathBuf::from) {

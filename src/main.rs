@@ -1,4 +1,4 @@
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), path = "pdf_linux.rs")]
 mod pdf;
 mod platform;
 
@@ -32,6 +32,12 @@ enum Msg {
     PickFolder,
     Quit,
     Open(PathBuf),
+    /// Launched again, perhaps with something to open.
+    #[cfg(not(target_os = "macos"))]
+    Again(PathBuf),
+    /// Whether the page takes input; not while a file dialog is open.
+    #[cfg(not(target_os = "macos"))]
+    Input(bool),
     /// Ask where to save a note, as "pdf" or "html"; the text is its title.
     Export(&'static str, String),
     Print,
@@ -93,6 +99,8 @@ struct App {
     nonce: String,
     /// Where the export under way goes.
     target: Mutex<Option<PathBuf>>,
+    /// A file dialog is open.
+    asking: AtomicBool,
     proxy: Mutex<EventLoopProxy<Msg>>,
 }
 
@@ -253,6 +261,11 @@ impl App {
                     return;
                 }
                 let config = base.join(".obsidian");
+                // Linux reports a new folder, but not always what was put into it right away.
+                if e.paths.contains(&config) {
+                    let _ = tx.send(Change::Settings);
+                    let _ = tx.send(Change::Style);
+                }
                 let kind = |p: &PathBuf| {
                     if ["app.json", "workspace.json"].iter().any(|f| *p == config.join(f)) {
                         Some(Change::Settings)
@@ -313,6 +326,42 @@ impl App {
             Err(e) => Some(format!("The note could not be saved: {e}")),
         };
         self.send(Msg::Js(format!("app.exported({})", json!(text))));
+    }
+
+    /// The user chose where to export to.
+    fn export_to(&self, kind: &str, p: PathBuf) {
+        let full = export::with_extension(p.clone(), kind);
+        if full != p && full.exists() {
+            // The dialog did not ask about replacing this one.
+            self.exported(Err(format!("{} already exists", full.display())), 0);
+        } else {
+            *self.target.lock().unwrap() = Some(full);
+            self.send(Msg::Js(format!("app.export({})", json!(kind))));
+        }
+    }
+
+    /// Shows a file dialog, one at a time. On macOS that has to happen on the main thread. Elsewhere
+    /// waiting there would freeze the window behind the dialog, so it only stops taking input.
+    fn dialog(self: &Arc<Self>, f: impl FnOnce(&Arc<Self>) + Send + 'static) {
+        if self.asking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let app = self.clone();
+        let run = move || {
+            f(&app);
+            app.asking.store(false, Ordering::SeqCst);
+        };
+        #[cfg(target_os = "macos")]
+        run();
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.send(Msg::Input(false));
+            let app = self.clone();
+            std::thread::spawn(move || {
+                run();
+                app.send(Msg::Input(true));
+            });
+        }
     }
 
     /// Finish the page's HTML with the files it lists and save it.
@@ -593,12 +642,18 @@ fn dragged(e: DragDropEvent) -> Vec<Msg> {
 }
 
 /// Asks for the file to export to; `None` when the user changed their mind.
-fn ask_target(kind: &str, title: &str) -> Option<PathBuf> {
+fn ask_target(dialog: rfd::FileDialog, kind: &str, title: &str) -> Option<PathBuf> {
     #[cfg(feature = "ui-test")]
     if let Some(d) = std::env::var_os("MDVIEW_EXPORT") {
         return Some(PathBuf::from(d).join(format!("{title}.{kind}")));
     }
-    rfd::FileDialog::new().set_title("Export").set_file_name(format!("{title}.{kind}")).add_filter(kind.to_uppercase(), &[kind]).save_file()
+    dialog.set_title("Export").set_file_name(format!("{title}.{kind}")).add_filter(kind.to_uppercase(), &[kind]).save_file()
+}
+
+/// A dialog that stays in front of the window. macOS places it well by itself.
+fn file_dialog(window: &Window) -> rfd::FileDialog {
+    let d = rfd::FileDialog::new();
+    if cfg!(target_os = "macos") { d } else { d.set_parent(window) }
 }
 
 /// What a changed file on disk affects.
@@ -826,6 +881,13 @@ fn main() {
     let config_path = std::env::var_os("MDVIEW_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| platform::config_dir().join("mdview/state.json"));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (p, arg) = (proxy.clone(), std::env::args_os().nth(1).map(PathBuf::from));
+        if !platform::first(&config_path, arg.as_deref(), move |path| drop(p.send_event(Msg::Again(path)))) {
+            return;
+        }
+    }
     let config: Value = std::fs::read(&config_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
@@ -854,6 +916,7 @@ fn main() {
         config: Mutex::new(config.clone()),
         config_path,
         target: Mutex::default(),
+        asking: AtomicBool::new(false),
         nonce: seed.iter().map(|b| format!("{b:02x}")).collect(),
         proxy: Mutex::new(proxy.clone()),
     });
@@ -944,7 +1007,6 @@ fn main() {
     });
 
     let mut shown = false;
-    #[cfg(target_os = "macos")]
     let mut _printing = None;
     // Set while a move or resize still has to be saved.
     let mut save_at: Option<Instant> = None;
@@ -999,43 +1061,48 @@ fn main() {
                 Msg::Zoom => window.set_maximized(!window.is_maximized()),
                 Msg::Title(t) => window.set_title(&t),
                 Msg::Open(p) => app.open(&p, false),
-                // Elsewhere the system's print dialog asks for the file.
-                Msg::Export("pdf", _) if !cfg!(target_os = "macos") => app.send(Msg::Js("app.export('pdf')".into())),
-                Msg::Export(kind, title) => {
-                    if let Some(p) = ask_target(kind, &title) {
-                        let full = export::with_extension(p.clone(), kind);
-                        if full != p && full.exists() {
-                            // The dialog did not ask about replacing this one.
-                            app.exported(Err(format!("{} already exists", full.display())), 0);
-                        } else {
-                            *app.target.lock().unwrap() = Some(full);
-                            app.send(Msg::Js(format!("app.export({})", json!(kind))));
-                        }
+                #[cfg(not(target_os = "macos"))]
+                Msg::Again(p) => {
+                    if p.exists() {
+                        app.open(&p, false);
+                    }
+                    if shown {
+                        window.set_minimized(false);
+                        window.set_focus();
                     }
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(not(target_os = "macos"))]
+                Msg::Input(on) => {
+                    use gtk::prelude::WidgetExt;
+                    use wry::WebViewExtUnix;
+                    webview.webview().set_sensitive(on);
+                    if on {
+                        let _ = webview.focus();
+                    }
+                }
+                Msg::Export(kind, title) => {
+                    let d = file_dialog(&window);
+                    app.dialog(move |app| {
+                        if let Some(p) = ask_target(d, kind, &title) {
+                            app.export_to(kind, p);
+                        }
+                    });
+                }
                 Msg::Print => {
                     if let Some(path) = app.target.lock().unwrap().take() {
                         let a = app.clone();
                         _printing = Some(pdf::save(&webview, &path.clone(), move |ok| {
-                            a.exported(if ok { Ok(&path) } else { Err("macOS could not write the PDF".into()) }, 0)
+                            a.exported(if ok { Ok(&path) } else { Err("the system could not write the PDF".into()) }, 0)
                         }));
                     }
                 }
-                #[cfg(not(target_os = "macos"))]
-                Msg::Print => {
-                    let _ = webview.print();
-                    // Nothing reports the end; the page has to keep its print look until it is drawn.
-                    let app = app.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_secs(2));
-                        app.send(Msg::Js("app.exported(null)".into()));
-                    });
-                }
                 Msg::PickFolder => {
-                    if let Some(p) = rfd::FileDialog::new().set_title("Open a vault or folder").pick_folder() {
-                        app.open(&p, true);
-                    }
+                    let d = file_dialog(&window).set_title("Open a vault or folder");
+                    app.dialog(move |app| {
+                        if let Some(p) = d.pick_folder() {
+                            app.open(&p, true);
+                        }
+                    });
                 }
             },
             _ => {}

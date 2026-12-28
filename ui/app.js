@@ -603,7 +603,7 @@ $('tags').addEventListener('toggle', () => { ui.tags = $('tags').open; save(); }
 $('tags').onclick = e => { const b = e.target.closest('.mv-row'); if (b) byTag(b.dataset.t); };
 
 // ---------- hover preview
-const peek = $('peek'); let peekT, peekOn = null;
+const peek = $('peek'); let peekT, peekOn = null, peekY = 0;
 const unpeek = () => { clearTimeout(peekT); peek.hidden = true; peekOn = null; };
 document.addEventListener('mouseover', e => {
   const a = e.target.closest('#doc a[data-n],#peek a[data-n]');
@@ -612,7 +612,7 @@ document.addEventListener('mouseover', e => {
   if (e.target.closest('#peek')) return;
   // A moment to move from the link into the preview.
   if (!a) { if (!peek.hidden) peekT = setTimeout(unpeek, 250); peekOn = null; return; }
-  peekOn = a; peekT = setTimeout(() => showPeek(a), peek.hidden ? 450 : 150);
+  peekOn = a; peekY = sc.scrollTop; peekT = setTimeout(() => showPeek(a), peek.hidden ? 450 : 150);
 });
 async function showPeek(a) {
   const t = tab, d = a.dataset; if (t.space.media[d.n]) return unpeek();
@@ -626,7 +626,8 @@ async function showPeek(a) {
   peek.style.left = Math.max(8, Math.min(at.left, innerWidth - w - 8)) + 'px';
   peek.style.top = (at.bottom + h + 8 < innerHeight ? at.bottom + 4 : Math.max(8, at.top - h - 4)) + 'px';
 }
-sc.addEventListener('scroll', unpeek, {passive: true}); document.addEventListener('click', e => { const a = e.target.closest('#peek a[data-n]'); if (a) { e.preventDefault(); follow(e, a.dataset.n, a.dataset.a); } if (a || !e.target.closest('#peek')) unpeek(); }, true);
+// The event for a jump made just before, such as to the top of a new note, can come late.
+sc.addEventListener('scroll', () => { if (sc.scrollTop !== peekY) unpeek(); }, {passive: true}); document.addEventListener('click', e => { const a = e.target.closest('#peek a[data-n]'); if (a) { e.preventDefault(); follow(e, a.dataset.n, a.dataset.a); } if (a || !e.target.closest('#peek')) unpeek(); }, true);
 
 // ---------- vault search
 let st, sn = 0;
@@ -927,7 +928,16 @@ function cmd(c) {
 $('top').addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b) cmd(b.dataset.cmd); });
 for (const d of document.querySelectorAll('.drag')) d.addEventListener('mousedown', e => {
   if (e.button || e.target.closest('button,.mv-tab')) return;
-  e.preventDefault(); ipc(e.detail === 2 ? 'zoom' : 'drag');
+  e.preventDefault();
+  if (e.detail === 2) return ipc('zoom');
+  if (root.classList.contains('mac')) return ipc('drag');
+  // On Linux the window manager takes the mouse as soon as a drag starts, and a second click would never arrive.
+  const stop = new AbortController(), o = {signal: stop.signal, capture: true};
+  addEventListener('mouseup', () => stop.abort(), o);
+  addEventListener('mousemove', m => {
+    if (!(m.buttons & 1)) return stop.abort();
+    if (Math.hypot(m.screenX - e.screenX, m.screenY - e.screenY) > 3) { stop.abort(); ipc('drag'); }
+  }, o);
 });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.isComposing) return;
