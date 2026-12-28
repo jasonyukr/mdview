@@ -1061,6 +1061,16 @@ let opening = (async () => {
   const b = await get('/api/boot');
   ui = {...ui, ...b.ui}; vaults = b.vaults; $('tags').open = !!ui.tags; look();
 })();
+// "Reload" in the menu of the right mouse button must not lose the tabs.
+addEventListener('pagehide', () => { leave(); sessionStorage.tabs = JSON.stringify({at: tabs.indexOf(tab), list: tabs.map(t => ({...t, space: t.space.id}))}); });
+async function reloaded() {
+  if (performance.getEntriesByType('navigation')[0]?.type !== 'reload') return;
+  const {at, list} = JSON.parse(sessionStorage.tabs || '{"list":[]}');
+  for (const t of list) t.space = await loadSpace(t.space).catch(() => null);
+  tabs.push(...list.filter(t => t.space));
+  if (tabs.length) await activate(tabs.includes(list[at]) ? list[at] : tabs[0]);
+}
+opening = opening.then(reloaded).catch(report);
 async function opens() {
   for (const o of await get('/api/opens')) {
     const s = await loadSpace(o.space).catch(() => null); if (!s) continue;

@@ -294,6 +294,16 @@ fn exports() {
     }
 }
 
+/// The menu of the right mouse button: "Reload" keeps the tabs, and "Close Tab" closes the one in front.
+#[test]
+fn context_menu() {
+    let t = sample();
+    let log = run(&t, "menu", &[t.path("v/One.md")], |_| {});
+    if cfg!(target_os = "macos") {
+        assert!(log.iter().any(|l| l.starts_with("SHOWS menu ") && l.contains("Reload") && l.ends_with("|-|Close Tab")), "{log:#?}");
+    }
+}
+
 /// Without a file the app starts with the vault and an empty tab, however it ended before.
 #[test]
 fn starts_empty() {

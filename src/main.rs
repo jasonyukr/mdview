@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod menu_mac;
 #[cfg_attr(not(target_os = "macos"), path = "pdf_linux.rs")]
 mod pdf;
 mod platform;
@@ -31,6 +33,9 @@ enum Msg {
     Title(String),
     PickFolder,
     Quit,
+    /// Click the right mouse button at a place in the window.
+    #[cfg(all(feature = "ui-test", target_os = "macos"))]
+    RightClick(f64, f64),
     Open(PathBuf),
     /// Launched again, perhaps with something to open.
     #[cfg(not(target_os = "macos"))]
@@ -539,6 +544,8 @@ impl App {
             "zoom" => self.send(Msg::Zoom),
             "title" => self.send(Msg::Title(arg.to_owned())),
             "quit" => self.send(Msg::Quit),
+            #[cfg(all(feature = "ui-test", target_os = "macos"))]
+            "rightclick" => self.send(Msg::RightClick(m["value"][0].as_f64().unwrap(), m["value"][1].as_f64().unwrap())),
             "pick" => self.send(Msg::PickFolder),
             "vault" => self.open(Path::new(arg), true),
             "export" => self.send(Msg::Export(if arg == "pdf" { "pdf" } else { "html" }, m["value"].as_str().unwrap_or("Note").to_owned())),
@@ -967,6 +974,11 @@ fn main() {
         .with_url(ORIGIN);
     #[cfg(target_os = "macos")]
     let webview = builder.build(&window).expect("create web view");
+    #[cfg(target_os = "macos")]
+    {
+        let p = proxy.clone();
+        menu_mac::add_close_item(&webview, move || drop(p.send_event(Msg::Js("app.cmd('closetab')".into()))));
+    }
     #[cfg(not(target_os = "macos"))]
     let webview = {
         use gtk::prelude::ObjectExt;
@@ -1036,6 +1048,8 @@ fn main() {
                 }
                 Msg::Ready => {}
                 Msg::Quit => *flow = ControlFlow::Exit,
+                #[cfg(all(feature = "ui-test", target_os = "macos"))]
+                Msg::RightClick(x, y) => menu_mac::test::right_click(&webview, (x, y)),
                 Msg::Js(s) => {
                     let _ = webview.evaluate_script(&format!("window.app&&{s}"));
                 }

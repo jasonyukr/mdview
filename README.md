@@ -23,7 +23,7 @@ A fast, read-only viewer for Obsidian vaults on macOS and Linux. Rust does the i
 The Flatpak can read your files but not change them; an export may write only the file you choose.
 
 It starts with an empty tab in the last vault, or in Obsidian's most recent one; `mdview <folder or note>` opens another. A note outside any vault opens with its neighbours and the files it links to, using your last vault's look and snippets; the sidebar starts hidden there.
-Files opened from Finder or a Linux file manager, or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser. On Linux the right-click menu has "Close Tab" too. Closing the last tab quits. Tabs are not kept: like a browser, mdview starts with an empty one.
+Files opened from Finder or a Linux file manager, or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser. The right-click menu has "Close Tab" too. Closing the last tab quits. Tabs are not kept: like a browser, mdview starts with an empty one.
 PDFs, images, audio and video appear in the sidebar too and open inside the app; `![[file.pdf#page=3]]` embeds a PDF.
 
 The sliders button at the top right turns Obsidian's look (theme, fonts, text size, accent colour) and your CSS snippets on or off.
