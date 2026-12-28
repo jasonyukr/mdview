@@ -706,16 +706,17 @@ let st, sn = 0;
 q.oninput = () => { clearTimeout(st); st = setTimeout(search, 60); };
 function mark(node, words) {
   if (!words.length) return node;
-  const re = new RegExp(words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi'), s = node.textContent, out = []; let l = 0;
-  for (const m of s.matchAll(re)) { out.push(s.slice(l, m.index), el('mark', '', m[0])); l = m.index + m[0].length; }
+  const re = new RegExp(words.map(w => `(?:${w})`).join('|'), 'gim'), s = node.textContent, out = []; let l = 0;
+  for (const m of s.matchAll(re)) if (m[0]) { out.push(s.slice(l, m.index), el('mark', '', m[0])); l = m.index + m[0].length; }
   node.replaceChildren(...out, s.slice(l)); return node;
 }
-/** The words and phrases to highlight, without operators such as `path:` and `-not`. */
-const plainWords = s => [...s.matchAll(/(-?)(?:(path|file|tag):)?(?:"([^"]*)"?|(\S+))/gi)].filter(m => !m[1] && !m[2] && !/^(path|file|tag):$/i.test(m[4])).map(m => m[3] ?? m[4]).filter(Boolean);
+/** What to highlight, as patterns: words, phrases and what is between slashes, but no operators such as `path:`, `OR` and `-not`. */
+const wanted_ = s => [...s.matchAll(/(-?)(?:(path|file|tag):)?(?:"([^"]*)"?|\/((?:[^/\\\s]|\\.)(?:[^/\\]|\\.)*)\/(?:\s|$)|(\S+))/gi)].filter(m => !m[1] && !m[2] && m[0] !== 'OR' && !/^(path|file|tag):$/i.test(m[5]))
+  .map(m => { try { if (m[4]) return new RegExp(m[4]).source; } catch { m[5] = `/${m[4]}/`; } return (m[3] ?? m[5]).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).filter(Boolean);
 async function search() {
   const s = nfc(q.value.trim()), n = ++sn;
   if (!s) { hits.hidden = true; tree.hidden = false; return; }
-  const words = plainWords(s);
+  const words = wanted_(s);
   if (!sideOn()) cmd('side');
   const r = await get(api('search', '&q=' + E(s))).catch(() => []);
   if (n !== sn) return;
@@ -731,9 +732,10 @@ async function search() {
 async function pick(b, e) {
   if (!b) return;
   hits.querySelector('.on')?.classList.remove('on'); b.classList.add('on');
+  const first = (b.querySelector('p mark') || b.querySelector('mark'))?.textContent || '';
   await follow(e, b.dataset.n);
   // Take the reader to the first match.
-  $('f').value = plainWords(nfc(q.value))[0] || ''; await loading; find(true);
+  $('f').value = first; await loading; find(true);
 }
 hits.onclick = e => pick(e.target.closest('.mv-hit'), e);
 q.onkeydown = e => {

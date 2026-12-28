@@ -484,6 +484,17 @@ fn search_operators() {
     assert_eq!(find("tag:한글"), ["home/Plan.md"]);
     assert_eq!(find("apple -path:log -pear"), ["work/Plan.md"]);
     assert_eq!(find("apple path:"), find("apple"));
+    assert_eq!(find("pear OR pie").len(), 2);
+    assert_eq!(find("red path:log OR file:pic"), ["work/Log.md", "home/pic.png"]);
+    assert_eq!(find("pear OR -apple path:home").len(), 2);
+    assert_eq!((find("OR pear OR"), find("pear or")), (find("pear"), vec![]));
+    assert_eq!(find("\"OR\" pear"), [""; 0]);
+    assert_eq!(find(r"/^red a\w+ PIE$/"), ["work/Plan.md"]);
+    assert_eq!(find(r"/P[aeiou]{2}r?\b/ -/green/ path:work"), ["work/Plan.md"]);
+    assert_eq!(find(r"/red \w+ pie/ OR pear").len(), 2);
+    assert_eq!((find("/(/"), find("/a/b/"), find("/x*/").len()), (vec![], vec![], 4));
+    let hit = &v.search("/ap+le/ OR pear", &AtomicU64::new(0), 0)[0];
+    assert_eq!((hit.count, hit.lines.len()), (1, 1));
     let cache = LinkCache::default();
     v.backlinks(&cache);
     let t: Vec<_> = v.tag_counts(&cache);

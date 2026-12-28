@@ -231,29 +231,55 @@ pub struct Scan {
 /// One part of a search query. Everything is already case-folded.
 enum Term {
     /// A word, or several in quotes.
-    Text(String),
+    Text(Regex, String),
+    /// A regular expression between slashes.
+    Pattern(Regex),
     Path(String),
     File(String),
     Tag(String),
 }
 
-/// `word "exact phrase" path:folder file:name tag:#tag -not`, as in Obsidian.
-fn parse_query(q: &str) -> Vec<(bool, Term)> {
-    static R: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(-?)(?:(path|file|tag):)?(?:"([^"]*)"?|(\S+))"#).unwrap());
-    R.captures_iter(&fold(q))
-        .filter_map(|c| {
-            let v = c.get(3).or(c.get(4)).map_or("", |m| m.as_str()).trim_end_matches('"').to_owned();
-            let t = match c.get(2).map(|m| m.as_str()) {
-                Some("path") => Term::Path(v),
-                Some("file") => Term::File(v),
-                Some("tag") => Term::Tag(v.trim_start_matches('#').to_owned()),
-                _ => Term::Text(v),
-            };
-            // An operator still being typed must not empty the results.
-            let (Term::Text(v) | Term::Path(v) | Term::File(v) | Term::Tag(v)) = &t;
-            (!v.is_empty() && !matches!(v.as_str(), "path:" | "file:" | "tag:")).then_some((!c[1].is_empty(), t))
-        })
-        .collect()
+/// `word "exact phrase" /regex/ path:folder file:name tag:#tag -not OR other`, as in Obsidian.
+/// Of the groups between each `OR`, one has to match with all its terms.
+fn parse_query(q: &str) -> Vec<Vec<(bool, Term)>> {
+    use unicode_normalization::UnicodeNormalization;
+    // A pattern ends with the word, so that a path such as /usr/bin/ is only text.
+    static R: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(-?)(?:((?i)path|file|tag):)?(?:"([^"]*)"?|/((?:[^/\\\s]|\\.)(?:[^/\\]|\\.)*)/(?:\s|$)|(\S+))"#).unwrap());
+    let mut groups = vec![vec![]];
+    for c in R.captures_iter(&q.nfc().collect::<String>()) {
+        let not = !c[1].is_empty();
+        let op = c.get(2).map(|m| m.as_str().to_ascii_lowercase());
+        if &c[0] == "OR" {
+            groups.push(vec![]);
+            continue;
+        }
+        if let (Some(p), None) = (c.get(4), &op)
+            && let Ok(r) = matcher(p.as_str())
+        {
+            groups.last_mut().unwrap().push((not, Term::Pattern(r)));
+            continue;
+        }
+        let v = c.get(3).or(c.get(5)).map(|m| m.as_str().to_owned()).unwrap_or_else(|| format!("/{}/", &c[4]));
+        let v = fold(v.trim_end_matches('"'));
+        // An operator still being typed must not empty the results.
+        if v.is_empty() || matches!(v.as_str(), "path:" | "file:" | "tag:") {
+            continue;
+        }
+        let t = match op.as_deref() {
+            Some("path") => Term::Path(v),
+            Some("file") => Term::File(v),
+            Some("tag") => Term::Tag(v.trim_start_matches('#').to_owned()),
+            _ => Term::Text(matcher(&regex::escape(&v)).unwrap(), v),
+        };
+        groups.last_mut().unwrap().push((not, t));
+    }
+    groups.retain(|g| !g.is_empty());
+    groups
+}
+
+fn matcher(pattern: &str) -> Result<Regex, regex::Error> {
+    RegexBuilder::new(pattern).case_insensitive(true).multi_line(true).build()
 }
 
 /// `#tags` in the text and `tags:` in the properties, without the `#`.
@@ -650,16 +676,17 @@ impl Vault {
 
     /// Every word must occur in the note's path or text; attachments are found by path. Gives up when `current` moves past `ticket`.
     pub fn search(&self, query: &str, current: &AtomicU64, ticket: u64) -> Vec<Hit> {
-        let terms = parse_query(query);
-        if terms.is_empty() {
+        let groups = parse_query(query);
+        if groups.is_empty() {
             return vec![];
         }
-        let build = |w: &str| RegexBuilder::new(w).case_insensitive(true).build().unwrap();
-        // Compiled once: the text of each plain term.
-        let texts: Vec<Option<Regex>> = terms.iter().map(|(_, t)| if let Term::Text(w) = t { Some(build(&regex::escape(w))) } else { None }).collect();
-        let words: Vec<&str> = terms.iter().filter_map(|(not, t)| if let (false, Term::Text(w)) = (not, t) { Some(w.as_str()) } else { None }).collect();
-        let any = (!words.is_empty()).then(|| build(&words.iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join("|")));
-        let by_tag = terms.iter().any(|(_, t)| matches!(t, Term::Tag(_)));
+        // What to count and show: every word or pattern that may have matched.
+        let wanted = groups.iter().flatten().filter_map(|(not, t)| match t {
+            Term::Text(r, _) | Term::Pattern(r) if !not => Some(format!("(?:{})", r.as_str())),
+            _ => None,
+        });
+        let any = Some(wanted.collect::<Vec<_>>().join("|")).filter(|p| !p.is_empty()).and_then(|p| matcher(&p).ok());
+        let by_tag = groups.iter().flatten().any(|(_, t)| matches!(t, Term::Tag(_)));
         let excluded = self.excluded();
         let mut hits: Vec<(bool, Hit)> = self
             .files
@@ -671,29 +698,37 @@ impl Vault {
                 }
                 let path = fold(f);
                 let stem = path.rsplit('/').next().unwrap();
-                let named = words.iter().all(|w| stem.contains(w));
+                let words = |g: &[(bool, Term)]| g.iter().filter_map(|(not, t)| if let (false, Term::Text(_, w)) = (not, t) { Some(stem.contains(w)) } else { None }).all(|b| b);
+                let named = groups.iter().any(|g| words(g));
                 // The cheap conditions first: they save reading most files.
-                let cheap = terms.iter().all(|(not, t)| match t {
-                    Term::Path(w) => path.contains(w.as_str()) != *not,
-                    Term::File(w) => stem.contains(w.as_str()) != *not,
-                    _ => true,
+                let cheap = groups.iter().any(|g| {
+                    g.iter().all(|(not, t)| match t {
+                        Term::Path(w) => path.contains(w.as_str()) != *not,
+                        Term::File(w) => stem.contains(w.as_str()) != *not,
+                        _ => true,
+                    })
                 });
                 if !cheap {
                     return None;
                 }
                 let text = if is_note(f) { read_text(&self.abs(f)).ok()? } else { String::new() };
                 let own: Vec<String> = if by_tag && is_note(f) { tags(&text).iter().map(|t| fold(t)).collect() } else { vec![] };
-                let all = terms.iter().zip(&texts).all(|((not, t), r)| match t {
-                    Term::Text(w) => (path.contains(w.as_str()) || r.as_ref().unwrap().is_match(&text)) != *not,
-                    // A tag includes those nested below it.
-                    Term::Tag(w) => own.iter().any(|t| t.strip_prefix(w.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))) != *not,
-                    _ => true,
-                });
+                let holds = |(not, t): &(bool, Term)| {
+                    *not != match t {
+                        Term::Path(w) => path.contains(w.as_str()),
+                        Term::File(w) => stem.contains(w.as_str()),
+                        Term::Text(r, w) => path.contains(w.as_str()) || r.is_match(&text),
+                        Term::Pattern(r) => r.is_match(&path) || r.is_match(&text),
+                        // A tag includes those nested below it.
+                        Term::Tag(w) => own.iter().any(|t| t.strip_prefix(w.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))),
+                    }
+                };
+                let all = groups.iter().any(|g| g.iter().all(holds));
                 if !all {
                     return None;
                 }
                 let (mut count, mut lines, mut line_end) = (0, vec![], 0);
-                for m in any.iter().flat_map(|r| r.find_iter(&text)).take(1000) {
+                for m in any.iter().flat_map(|r| r.find_iter(&text)).filter(|m| !m.is_empty()).take(1000) {
                     count += 1;
                     if lines.len() < 3 && m.start() >= line_end {
                         let start = text[..m.start()].rfind('\n').map_or(0, |i| i + 1);

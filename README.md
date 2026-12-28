@@ -32,7 +32,7 @@ Very long notes stay smooth because only the part near the screen is drawn. Note
 
 ⌘P exports a note to a single HTML file and ⇧⌘P to PDF. The PDF is always light, with everything unfolded. The HTML contains all it shows: styles, pictures (also those from the web), audio, video and PDFs, and if you want an outline on the right. PNG pictures go in as lossless WebP, which looks the same and is usually less than half the size. For both you can choose whether Obsidian's look and your CSS snippets apply, whatever is on screen. In both, links to other notes become plain text. On Linux, links in a PDF cannot be clicked, because WebKitGTK leaves them out.
 
-Search takes several words, `"exact phrases"`, `path:`, `file:`, `tag:` and `-not`. Hovering over a link previews the note or section it leads to.
+Search takes several words, `"exact phrases"`, `path:`, `file:`, `tag:`, `-not`, `one OR other` and `/regular expressions/`. Hovering over a link previews the note or section it leads to.
 
 On Linux the shortcuts use Ctrl instead of Cmd. If the window stays blank (seen with some NVIDIA drivers), start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 

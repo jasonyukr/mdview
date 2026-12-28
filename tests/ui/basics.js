@@ -11,6 +11,9 @@ test(async () => {
   q.value = 'needle'; search();
   await until('search', () => hits.querySelectorAll('.mv-hit').length === 1 && !!hits.querySelector('mark'));
   press(q, 'Enter'); await until('search opens the note at the match', () => shows('sub/Deep.md') && ranges.length === 1);
+  q.value = 'nowhere OR /NEE\\w+e/'; await search(); await until('marks a pattern', () => hits.querySelector('p mark')?.textContent === 'needle');
+  press(q, 'Enter'); await until('and finds what it matched', () => $('f').value === 'needle' && ranges.length === 1);
+  q.value = '/(/'; await search(); await until('a broken pattern does no harm', () => hits.textContent.includes('/(/'));
   press(q, 'Escape'); await until('escape leaves search', () => hits.hidden && !tree.hidden);
   await until('tag list', () => !!$('tags').querySelector('[data-t="fruit"]'));
   click($('tags').querySelector('[data-t="fruit"]')); await until('tag search', () => q.value === 'tag:fruit' && hits.querySelectorAll('.mv-hit').length === 2);
