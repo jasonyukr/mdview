@@ -18,6 +18,7 @@ test(async () => {
   await go('Two.md'); await wait(100); doc.querySelector('a[data-n="sub/Deep.md"]').dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
   await until('hover preview of a section', () => !peek.hidden && peek.innerText.includes('needle') && !peek.innerText.includes('Deep'));
   doc.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})); await until('preview goes away', () => peek.hidden);
+  { const a = el('a'); a.dataset.n = 'Callouts.md'; doc.append(a); peekOn = a; await showPeek(a); await until('a preview has the icons of callouts', () => !!peek.querySelector('[data-callout="tip"] .callout-icon svg')); a.remove(); unpeek(); }
   await go('One.md'); cmd('find'); $('f').value = 'line'; find(true);
   await until('find in note', () => $('fn').textContent === '1 of 80'); press($('f'), 'Enter', {shiftKey: true});
   await until('find wraps backwards', () => $('fn').textContent === '80 of 80' && sc.scrollTop > 0); press($('f'), 'Escape');

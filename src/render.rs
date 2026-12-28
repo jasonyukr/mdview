@@ -92,7 +92,7 @@ pub fn slug(s: &str) -> String {
 }
 
 /// `#Heading`, `#A#B` (last wins) or `#^block` -> element id.
-fn anchor_id(a: &str) -> String {
+pub fn anchor_id(a: &str) -> String {
     let last = a.rsplit('#').next().unwrap_or(a).trim();
     if last.starts_with("h:") {
         return last.to_owned();

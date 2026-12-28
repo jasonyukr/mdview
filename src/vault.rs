@@ -48,6 +48,21 @@ pub struct Prefs {
     pub plain_code: Vec<String>,
     /// What the Iconize plugin (obsidian-icon-folder) shows before files and folders: an SVG or an emoji, and its colour.
     pub icons: BTreeMap<String, (String, Option<String>)>,
+    /// The colours and icons of the user's own callouts in the Admonition plugin, as CSS.
+    pub callouts: String,
+    pub bookmarks: Vec<Bookmark>,
+}
+
+/// An entry of Obsidian's bookmarks: a "file", "folder", "search" or "group", whose entries follow one level deeper.
+#[derive(Clone, PartialEq, Debug, Serialize)]
+pub struct Bookmark {
+    pub kind: String,
+    pub depth: usize,
+    pub title: String,
+    /// The path or the query.
+    pub to: String,
+    /// The id of the heading or block.
+    pub anchor: String,
 }
 
 impl Prefs {
@@ -66,6 +81,8 @@ impl Prefs {
         let plain = plugin["ExcludeLangs"].as_str().unwrap_or("dataview, ad-*").split(',');
         Prefs {
             icons: if has("obsidian-icon-folder") { icons(root, &json("plugins/obsidian-icon-folder/data.json")) } else { Default::default() },
+            callouts: if has("obsidian-admonition") { callouts(&json("plugins/obsidian-admonition/data.json")) } else { String::new() },
+            bookmarks: if json("core-plugins.json")["bookmarks"] == false { vec![] } else { bookmarks(&json("bookmarks.json")["items"], 0) },
             line_numbers: on && plugin["pluginSettings"]["codeblock"]["enableLineNumbers"].as_bool().unwrap_or(true),
             plain_code: plain.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect(),
             strict_line_breaks: flag("strictLineBreaks", false),
@@ -83,6 +100,48 @@ impl Prefs {
             sort_order: explorer_order(&json("workspace.json")).unwrap_or("alphabetical").to_owned(),
         }
     }
+}
+
+fn bookmarks(items: &serde_json::Value, depth: usize) -> Vec<Bookmark> {
+    let mut out = vec![];
+    for i in items.as_array().into_iter().flatten() {
+        let text = |k: &str| i[k].as_str().unwrap_or("").to_owned();
+        let kind = text("type");
+        let to = match kind.as_str() {
+            "file" | "folder" => text("path"),
+            "search" => text("query"),
+            "group" => String::new(),
+            _ => continue, // a graph or a web page
+        };
+        let anchor = Some(text("subpath")).filter(|s| !s.is_empty()).map(|s| crate::render::anchor_id(&s)).unwrap_or_default();
+        out.push(Bookmark { kind, depth, title: text("title"), to, anchor });
+        if depth < 20 {
+            out.extend(bookmarks(&i["items"], depth + 1));
+        }
+    }
+    out
+}
+
+fn callouts(data: &serde_json::Value) -> String {
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").unwrap());
+    static PICTURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^data:image/[\w+.;,/=-]+$").unwrap());
+    let mut css = String::new();
+    for a in data["userAdmonitions"].as_object().into_iter().flatten().map(|(_, a)| a) {
+        let Some(kind) = a["type"].as_str().filter(|t| !t.contains(['"', '\\', '<', '\n'])) else { continue };
+        css += &format!(".callout[data-callout=\"{}\"]{{", kind.to_lowercase());
+        let color: Vec<_> = NUMBER.find_iter(a["color"].as_str().unwrap_or("")).map(|m| m.as_str()).collect();
+        if color.len() == 3 && data["injectColor"] != false && a["injectColor"] != false {
+            css += &format!("--callout-color:{};", color.join(","));
+        }
+        let name = a["icon"]["name"].as_str().unwrap_or("");
+        if a["icon"]["type"] == "obsidian" && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            css += &format!("--callout-icon:{name};");
+        } else if PICTURE.is_match(name) {
+            css += &format!("--callout-icon:\"<svg viewBox='0 0 24 24'><image href='{name}' width='24' height='24'/></svg>\";");
+        }
+        css += "}\n";
+    }
+    css
 }
 
 /// The icons chosen for paths, from the packs the plugin has unpacked: "SiRust" is `Rust.svg` in `simple-icons`.

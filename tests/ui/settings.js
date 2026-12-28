@@ -66,6 +66,17 @@ test(async () => {
   const ic = p => tree.querySelector(`[data-n="${p}"]>.mv-icon`);
   await until('icons in the sidebar', () => ic('b.md').querySelector('svg path') && ic('b.md').getBoundingClientRect().width > 14 && ic('c.md').textContent === '★' && getComputedStyle(ic('c.md')).color === 'rgb(255, 0, 0)' && !ic('a.md'));
   outside('community-plugins.json []'); await until('and none without it', () => !tree.querySelector('.mv-icon')); await wait(300);
+  // Bookmarks.
+  await until('no bookmarks', () => $('marks').hidden);
+  outside('bookmarks.json ' + JSON.stringify({items: [{type: 'file', path: 'gone.md'}, {type: 'group', title: 'Mine', items: [{type: 'file', path: 'Note.md', subpath: '#D', title: 'To D'}]}, {type: 'search', query: 'file:b'}]}));
+  await until('bookmarks', () => !$('marks').hidden && $('marks').lastChild.textContent === 'MineTo Dfile:b'); await wait(300);
+  await go('a.md'); const [m1, m2] = $('marks').querySelectorAll('.mv-row'); let went = null; const jumped = jump; jump = (a, y, n) => { went = a; return jumped(a, y, n); };
+  click(m1); await until('a bookmark leads to its heading', () => shows('Note.md') && went === 'h:d'); jump = jumped;
+  click(m2); await until('or searches', () => q.value === 'file:b' && hits.querySelectorAll('.mv-hit').length === 1); q.value = ''; search();
+  outside('bookmarks.json {}'); await until('and they go', () => $('marks').hidden); await wait(300);
+  // Previews have line numbers too.
+  const pk = async p => { const a = el('a'); a.dataset.n = p; doc.append(a); peekOn = a; await showPeek(a); a.remove(); };
+  await go('Note.md'); await pk('Note.md'); await until('a preview numbers its code', () => !peek.hidden && peek.querySelector('pre .mv-ln')?.dataset.i === '1'); unpeek();
   // Line numbers follow the plugin until chosen in the app, and stay out of the text.
   const on = () => document.body.classList.contains('mv-nums'), padded = () => parseFloat(css('pre>code', 'paddingLeft')) > 20;
   await until('off without the plugin', () => !on() && !padded());

@@ -339,6 +339,20 @@ fn sidebar_icons_of_the_iconize_plugin() {
     }
 }
 #[test]
+fn bookmarks_and_own_callouts() {
+    let marks = r##"{"items":[{"type":"file","path":"a.md","title":"First"},{"type":"group","title":"G","items":[{"type":"file","path":"a.md","subpath":"#One Two"},{"type":"search","query":"tag:x"}]},{"type":"graph"},{"type":"folder","path":"d"}]}"##;
+    let data = r#"{"injectColor":true,"userAdmonitions":{"code":{"type":"Code","color":"rgb(1, 2, 3)","icon":{"name":"data:image/png;base64,iVB+/=","type":"image"}},"b":{"type":"b","color":"4,5,6","injectColor":false,"icon":{"name":"star","type":"obsidian"}},"c":{"type":"x\"]{}","color":"1,2,3"},"d":{"type":"d","color":"7,8,9","icon":{"name":"data:image/png,'><script>","type":"image"}}}}"#;
+    let files = [("a.md", ""), (".obsidian/bookmarks.json", marks), (".obsidian/plugins/obsidian-admonition/data.json", data), (".obsidian/community-plugins.json", r#"["obsidian-admonition"]"#)];
+    let (t, v) = vault(&files);
+    let got: Vec<_> = v.prefs.bookmarks.iter().map(|b| format!("{} {} {}|{}|{}", b.depth, b.kind, b.title, b.to, b.anchor)).collect();
+    assert_eq!(got, ["0 file First|a.md|", "0 group G||", "1 file |a.md|h:one-two", "1 search |tag:x|", "0 folder |d|"]);
+    let image = "--callout-icon:\"<svg viewBox='0 0 24 24'><image href='data:image/png;base64,iVB+/=' width='24' height='24'/></svg>\";";
+    let want = format!(".callout[data-callout=\"b\"]{{--callout-icon:star;}}\n.callout[data-callout=\"code\"]{{--callout-color:1,2,3;{image}}}\n.callout[data-callout=\"d\"]{{--callout-color:7,8,9;}}\n");
+    assert_eq!(v.prefs.callouts, want);
+    std::fs::write(t.0.join(".obsidian/core-plugins.json"), r#"{"bookmarks":false}"#).unwrap();
+    assert!(Vault::open(&t.0).prefs.bookmarks.is_empty());
+}
+#[test]
 fn words_are_counted_as_in_obsidian() {
     let (_t, v) = vault(&[("a.md", "")]);
     let n = |s| render(&v, "a.md", s).words;

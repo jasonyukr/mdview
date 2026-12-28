@@ -39,6 +39,7 @@ const base = () => exporting?.light ? 'light' : ui.theme || obBase();
 function restyle(o) {
   ob = wanted(o || {}); look();
   document.querySelectorAll('style.snippet').forEach(e => e.remove());
+  if (ob.view?.callouts) document.head.append(el('style', 'snippet', ob.view.callouts));
   for (const css of ob.css || []) document.head.append(el('style', 'snippet', css));
   drawIcons(true);
   // Which blocks may be left out depends on the styles, and so does the height of each.
@@ -537,7 +538,7 @@ function activate(t) {
 function useSpace() {
   const s = tab.space;
   $('vault').textContent = nfc(s.name);
-  q.value = ''; search(); restyle(s.look); setNotes(s); buildTree(); drawTags();
+  q.value = ''; search(); restyle(s.look); setNotes(s); buildTree(); drawMarks(); drawTags();
 }
 function closeTab(t) {
   const i = tabs.indexOf(t); if (i < 0) return;
@@ -638,6 +639,29 @@ doc.addEventListener('click', e => {
 });
 $('zoom').onclick = e => { if (e.target.tagName === 'IMG' && !$('zoom').classList.contains('full')) $('zoom').classList.add('full'); else $('zoom').hidden = true; };
 
+// ---------- bookmarks
+/** Those of Obsidian. Like there, a file that is gone keeps its entry in the settings, but there is nothing to show for it. */
+function drawMarks() {
+  const s = tab.space, all = new Map(listed(s).map(p => [nfc(p), p])), rows = [];
+  for (const m of s.loose ? [] : s.look.view?.bookmarks || []) {
+    const p = all.get(nfc(m.to)), dir = m.kind === 'folder' && s.notes.concat(Object.keys(s.media)).find(x => nfc(x).startsWith(nfc(m.to) + '/'))?.slice(0, m.to.length);
+    if (m.kind === 'file' ? !p : m.kind === 'folder' && !dir) continue;
+    const b = el(m.kind === 'group' ? 'p' : 'button', m.kind === 'group' ? '' : 'mv-row', nfc(m.title) || (m.kind === 'search' ? m.to : title(m.to)));
+    if (m.kind === 'file') { b.dataset.n = p; if (m.anchor) b.dataset.a = m.anchor; } else if (m.kind === 'folder') b.dataset.open = dir; else if (m.kind === 'search') b.dataset.q = m.to;
+    if (p || dir) iconed(b, p || dir);
+    b.style.setProperty('--d', m.depth); rows.push(b);
+  }
+  $('marks').hidden = !rows.some(b => b.localName === 'button'); $('marks').lastChild.replaceChildren(...rows);
+}
+$('marks').addEventListener('toggle', () => { ui.marks = $('marks').open; save(); });
+$('marks').onclick = e => {
+  const b = e.target.closest('.mv-row'), d = b?.dataset; if (!b) return;
+  if (d.n) return follow(e, d.n, d.a);
+  q.value = d.q || ''; search(); if (!d.open) return;
+  reveal(d.open + '/'); tree.querySelector(`[data-dir="${CSS.escape(d.open)}"]`)?.scrollIntoView({block: 'start'}); save();
+  if (cur) tree.querySelector(`[data-n="${CSS.escape(cur.path)}"]`)?.classList.add('on');
+};
+
 // ---------- tags
 const byTag = t => { q.value = 'tag:' + t; search(); };
 async function drawTags() {
@@ -669,6 +693,7 @@ async function showPeek(a) {
   // Ids stay unique to the note itself.
   box.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
   peek.replaceChildren(...(d.a ? [] : [el('h3', '', title(d.n))]), box); peek.hidden = false; peek.scrollTop = 0;
+  box.querySelectorAll('pre').forEach(p => { markLines(p); numberLines(p); }); drawIcons(true, [box]);
   const at = a.getClientRects()[0], h = peek.offsetHeight, w = peek.offsetWidth;
   peek.style.left = Math.max(8, Math.min(at.left, innerWidth - w - 8)) + 'px';
   peek.style.top = (at.bottom + h + 8 < innerHeight ? at.bottom + 4 : Math.max(8, at.top - h - 4)) + 'px';
@@ -1085,7 +1110,7 @@ window.app = {
     if (!tab) return;
     restyle(tab.space.look);
     if (!other.has(tab.space)) return;
-    setNotes(tab.space); buildTree(); drawTags(); if (q.value.trim()) search();
+    setNotes(tab.space); buildTree(); drawMarks(); drawTags(); if (q.value.trim()) search();
     if (cur && !doc.classList.contains('mv-file')) show(cur.path, {keep: true});
   },
   linksReady(id) { if (tab?.space.id !== id) return; drawTags(); if (cur) links(); },
@@ -1094,7 +1119,7 @@ window.app = {
     if (list) Object.assign(s, await get('/api/files?v=' + id).catch(() => ({})));
     // Tabs in the background are drawn again when they are shown.
     if (tab?.space !== s) return;
-    if (list) { setNotes(s); buildTree(); }
+    if (list) { setNotes(s); buildTree(); drawMarks(); }
     if (cur && !has(s, cur.path)) { ++seq; blank('This file was moved or deleted'); }
     // Redraw for the note itself, a note it embeds, or a missing target that may exist now.
     else if (cur && (files.some(f => f === cur.path || cur.embeds.includes(f)) || (list && doc.querySelector('.is-unresolved,.mv-lost')))) show(cur.path, {keep: true});
@@ -1105,7 +1130,7 @@ window.app = {
 };
 let opening = (async () => {
   const b = await get('/api/boot');
-  ui = {...ui, ...b.ui}; vaults = b.vaults; $('tags').open = !!ui.tags; look();
+  ui = {...ui, ...b.ui}; vaults = b.vaults; $('tags').open = !!ui.tags; $('marks').open = !!ui.marks; look();
 })();
 // "Reload" in the menu of the right mouse button must not lose the tabs.
 addEventListener('pagehide', () => { leave(); sessionStorage.tabs = JSON.stringify({at: tabs.indexOf(tab), list: tabs.map(t => ({...t, space: t.space.id}))}); });
