@@ -31,7 +31,7 @@ test(async () => {
   const h = doc.querySelector('[data-heading="Top"]'), look_ = (e, k) => getComputedStyle(e)[k], mark = '.snippet-mark';
   same('the snippet applies on screen', [look_(h, 'webkitBackgroundClip'), look_(doc, 'color')].join(), 'text,rgb(195, 200, 198)');
   $('f').value = 'top'; find(true); same('a match in a gradient heading can be read', [look_(h, 'backgroundImage'), look_(h, 'webkitTextFillColor') !== 'rgba(0, 0, 0, 0)'].join(), 'none,true');
-  closeFind(); same('and the gradient comes back', look_(h, 'webkitBackgroundClip'), 'text'); sc.scrollTop = 300; await wait(50);
+  closeFind(); same('and the gradient comes back', look_(h, 'webkitBackgroundClip'), 'text'); sc.scrollTop += at() - y; await wait(50);
   const styles = doc.outerHTML, old = forPaper();
   same('gradient headings become plain on paper', [look_(h, 'backgroundImage'), look_(h, 'webkitTextFillColor'), look_(h, 'color')].join(), 'none,rgb(191, 70, 91),rgb(191, 70, 91)');
   same('pale text becomes dark on paper', look_(doc, 'color'), 'rgb(28, 36, 39)');

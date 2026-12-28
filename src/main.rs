@@ -1002,7 +1002,9 @@ fn main() {
             s.set_property("gtk-xft-rgba", "none");
         }
         // Works on both X11 and Wayland, unlike embedding by window handle.
-        builder.build_gtk(window.default_vbox().expect("window container")).expect("create web view")
+        let v = builder.build_gtk(window.default_vbox().expect("window container")).expect("create web view");
+        add_close_item(&v, proxy.clone());
+        v
     };
 
     // Never leave the user without a window if the page fails to report in.
@@ -1113,6 +1115,24 @@ fn main() {
             },
             _ => {}
         }
+    });
+}
+
+/// Adds "Close Tab" to the menu of the right mouse button.
+#[cfg(not(target_os = "macos"))]
+fn add_close_item(v: &wry::WebView, proxy: EventLoopProxy<Msg>) {
+    use webkit2gtk::{ContextMenuExt, ContextMenuItem, WebViewExt};
+    use wry::WebViewExtUnix;
+    let close = gtk::gio::SimpleAction::new("close-tab", None);
+    close.connect_activate(move |_, _| {
+        let _ = proxy.send_event(Msg::Js("app.cmd('closetab')".into()));
+    });
+    v.webview().connect_context_menu(move |_, menu, _, _| {
+        if menu.n_items() > 0 {
+            menu.append(&ContextMenuItem::new_separator());
+        }
+        menu.append(&ContextMenuItem::from_gaction(&close, "Close Tab", None));
+        false
     });
 }
 
