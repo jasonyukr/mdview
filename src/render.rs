@@ -47,6 +47,8 @@ re!(BRACED_NAME, r"^\{[A-Za-z_][\w.\[\]]+\}");
 re!(BRACES, r"[_^]\{[^{}]*\}");
 re!(LONG_NAME, r"[A-Za-z]{3,}|_[A-Za-z]{2,}|[A-Za-z]{2,}_");
 re!(TASK, r"^\[([^\]\n])\] ");
+// What Obsidian counts: words of letters and numbers, and each Chinese or Japanese character.
+re!(WORD, r"(?:[0-9]+(?:[,.][0-9]+)*|[-'’[\p{L}--\p{Han}--\p{Hiragana}--\p{Katakana}]])+|[\p{Han}\p{Hiragana}\p{Katakana}]");
 re!(CODE_LINES, r"(?:^|\s)hl:\s*(\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*)");
 re!(IMG_SIZE, r"^\s*(\d+)(?:x(\d+))?\s*$");
 
@@ -113,7 +115,7 @@ pub fn render(vault: &Vault, rel: &str, src: &str) -> Doc {
     let (yaml, body) = split_frontmatter(src);
     let mut r = Renderer {
         vault,
-        doc: Doc { words: body.split_whitespace().count(), ..Doc::default() },
+        doc: Doc { words: WORD.find_iter(body).count(), ..Doc::default() },
         out: String::with_capacity(body.len().min(CHUNK) * 3 / 2),
         stack: vec![(rel.to_owned(), String::new())],
         ids: HashMap::new(),

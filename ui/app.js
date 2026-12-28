@@ -393,10 +393,17 @@ async function rest(d, n) {
   spy();
   if (d.chunks > 1 && !$('findbar').hidden) find(!ranges.length);
 }
+/** The element a link names. Links made for GitHub leave out all signs of a heading, or name an `<a id>` of the note's own. */
+const named = anchor => {
+  const own = document.getElementById(anchor); if (own || !anchor.startsWith('h:') || anchor === 'h:') return own;
+  const bare = s => s.replaceAll('-', ''), want = bare(anchor);
+  return doc.querySelector('#' + CSS.escape(anchor.slice(2))) || document.getElementById(toc.find(h => bare(h.id) === want)?.id);
+};
 async function jump(anchor, y, n) {
-  if (anchor) {
+  if (anchor === 'h:') sc.scrollTop = 0; // a link to just "#"
+  else if (anchor) {
     let e = document.getElementById(anchor);
-    if (!e) { await loading; if (n !== seq) return; e = document.getElementById(anchor); }
+    if (!e) { await loading; if (n !== seq) return; e = named(anchor); }
     for (let p = e; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
     unfold(e); approach(e); e?.scrollIntoView({block: 'start'});
   } else if (sc.scrollTop < y - 1) { await loading; if (n === seq) sc.scrollTop = y; }

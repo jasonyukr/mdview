@@ -61,6 +61,9 @@ test(async () => {
   // Marked lines, also where a coloured token runs over several of them.
   const box = document.createElement('div'); box.innerHTML = '<pre data-hl="2,4-5,9"><code>one\n<i>two\nthree\nfour</i>\nfive\n</code></pre>'; doc.append(box); prepare(box, {});
   await until('marks lines of code', () => [...box.querySelectorAll('.mv-hl')].map(m => m.textContent).join('|') === 'two\n|four\nfive\n' && box.querySelector('code').textContent === 'one\ntwo\nthree\nfour\nfive\n' && box.querySelectorAll('.mv-hl')[1].querySelector('i').textContent === 'four'); box.remove();
+  // Links made for GitHub, and to an `<a id>` of the note's own.
+  const gh = document.createElement('div'); gh.innerHTML = '<a id="own-mark"></a>'; doc.append(gh); toc.push({id: 'h:made-up-c', level: 1, text: 'made/up.c'}); gh.append(Object.assign(document.createElement('h2'), {id: 'h:made-up-c'}));
+  await until('finds headings by looser names', () => named('h:madeupc') === gh.lastChild && named('h:own-mark') === gh.firstChild && named('h:nowhere') === null && named('h:') === null && named('h:search') === null); gh.remove(); toc.pop();
   const cell = document.createElement('table'); cell.innerHTML = '<tr><td>x</td></tr>'; doc.append(cell);
   const sides = () => ['Top', 'Right', 'Bottom', 'Left'].map(k => getComputedStyle(cell.querySelector('td'))[`border${k}Style`]).join(' ');
   await until('lines around table cells', () => sides() === 'solid solid solid solid');

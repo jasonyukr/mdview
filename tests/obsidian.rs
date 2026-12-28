@@ -294,6 +294,13 @@ fn korean_in_single_letters_is_found() {
     assert_eq!(v.search("한글", &AtomicU64::new(0), 0).len(), 1);
 }
 #[test]
+fn words_are_counted_as_in_obsidian() {
+    let (_t, v) = vault(&[("a.md", "")]);
+    let n = |s| render(&v, "a.md", s).words;
+    assert_eq!(n("---\nx: y z\n---\none two, 1,234.5 it's | | ##"), 4);
+    assert_eq!(n("한글 단어 漢字 かな a_b x-1.5 한글2024년"), 2 + 2 + 2 + 2 + 1 + 1);
+}
+#[test]
 fn single_tildes_are_text() {
     has("5~10 and 20~30", "5~10 and 20~30");
     has("a ~b~ c", "a ~b~ c");
