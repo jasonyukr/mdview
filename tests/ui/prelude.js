@@ -19,3 +19,5 @@ const link = path => doc.querySelector(`a[data-n="${path}"]`);
 /** Asks tests/ui.rs to do something outside the page. */
 const outside = name => say('STEP ' + name);
 const test = f => opening.then(f).catch(e => say('FAIL threw ' + (e.stack || e))).then(() => say('DONE'));
+// The real pointer may rest anywhere over the window, and would hover over what is there.
+for (const t of ['mouseover', 'mouseout', 'mousemove']) addEventListener(t, e => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
