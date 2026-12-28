@@ -26,7 +26,7 @@ It starts with an empty tab in the last vault, or in Obsidian's most recent one;
 Files opened from Finder or a Linux file manager, or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser. The right-click menu has "Close Tab" too. Closing the last tab quits. Tabs are not kept: like a browser, mdview starts with an empty one.
 PDFs, images, audio and video appear in the sidebar too and open inside the app; `![[file.pdf#page=3]]` embeds a PDF.
 
-The sliders button at the top right turns Obsidian's look (theme, fonts, text size, accent colour) and your CSS snippets on or off.
+The sliders button at the top right turns Obsidian's look (theme, fonts, text size, accent colour), your CSS snippets and line numbers in code on or off. Line numbers start as the Codeblock Customizer plugin has them, or off without it; `ln:5` after the language starts at 5 and `ln:false` leaves them out.
 
 Very long notes stay smooth because only the part near the screen is drawn. Notes styled with CSS counters or columns are always drawn whole, since they need every block.
 

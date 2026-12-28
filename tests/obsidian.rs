@@ -175,7 +175,7 @@ fn obsidian_page_structure() {
     has("# A \"b\"", "<div class=el-h1><h1 id=\"h:a-b\" data-heading=\"A &quot;b&quot;\">");
     has("- a", "<div class=el-ul><ul>");
     has("1. a", "<div class=el-ol><ol start=1>");
-    has("```\nx\n```", "<div class=el-pre><pre><code>x\n</code></pre></div>");
+    has("```\nx\n```", "<div class=el-pre><pre data-ln=1 style=\"--mv-ln:2ch\"><code>x\n</code></pre></div>");
     has("---", "<div class=el-hr><hr></div>");
     has("|a|\n|-|\n|b|", "<div class=el-table><table>");
     has("> q", "<div class=el-blockquote><blockquote><p>q</p></blockquote></div>");
@@ -266,8 +266,8 @@ fn outline_leaves_out_quoted_headings() {
 }
 #[test]
 fn marked_lines_of_code() {
-    has("```java hl:3,5-7\nx\n```", "<pre data-hl=\"3,5-7\" data-c=0 data-l=\"java\"");
-    has("```hl:2, 4\nx\n```", "<pre data-hl=\"2,4\"><code>x");
+    has("```java hl:3,5-7\nx\n```", "<pre data-hl=\"3,5-7\" data-ln=1 style=\"--mv-ln:2ch\" data-c=0 data-l=\"java\"");
+    has("```hl:2, 4\nx\n```", "<pre data-hl=\"2,4\" data-ln=1 style=\"--mv-ln:2ch\"><code>x");
     lacks("```java\nhl:3\n```", "data-hl");
 }
 #[test]
@@ -292,6 +292,28 @@ fn what_only_looks_like_html_is_shown() {
 fn korean_in_single_letters_is_found() {
     let (_t, v) = vault(&[("a.md", "\u{1112}\u{1161}\u{11ab}글")]);
     assert_eq!(v.search("한글", &AtomicU64::new(0), 0).len(), 1);
+}
+#[test]
+fn code_lines_are_numbered_as_the_plugin_does() {
+    let (t, v) = vault(&[("a.md", "")]);
+    assert!(!v.prefs.line_numbers);
+    let n = |v: &Vault, s: &str| render(v, "a.md", s).chunks.concat();
+    assert!(n(&v, "```java ln:99\nx\ny\n```").contains("data-ln=99 style=\"--mv-ln:3ch\""));
+    assert!(n(&v, "```ln:0\nx\n```").contains("data-ln=0 ") && n(&v, "```sh ln:true\nx\n```").contains("data-ln=1 "));
+    for plain in ["```sh ln:false\nx\n```", "```mermaid\nx\n```", "```ad-note\nx\n```", "```sh\n```"] {
+        assert!(!n(&v, plain).contains("data-ln"), "{plain}");
+    }
+    let dir = t.0.join(".obsidian");
+    let read = |on: &str, set: &str| {
+        std::fs::create_dir_all(dir.join("plugins/codeblock-customizer")).unwrap();
+        std::fs::write(dir.join("community-plugins.json"), on).unwrap();
+        std::fs::write(dir.join("plugins/codeblock-customizer/data.json"), set).unwrap();
+        Vault::open(&t.0)
+    };
+    assert!(read(r#"["codeblock-customizer"]"#, "{}").prefs.line_numbers);
+    let v = read(r#"["codeblock-customizer"]"#, r#"{"ExcludeLangs":"Log","pluginSettings":{"codeblock":{"enableLineNumbers":false}}}"#);
+    assert!(!v.prefs.line_numbers && !n(&v, "```log\nx\n```").contains("data-ln") && n(&v, "```ad-x\nx\n```").contains("data-ln"));
+    assert!(!read("[]", "{}").prefs.line_numbers);
 }
 #[test]
 fn words_are_counted_as_in_obsidian() {

@@ -50,6 +50,7 @@ re!(TASK, r"^\[([^\]\n])\] ");
 // What Obsidian counts: words of letters and numbers, and each Chinese or Japanese character.
 re!(WORD, r"(?:[0-9]+(?:[,.][0-9]+)*|[-'’[\p{L}--\p{Han}--\p{Hiragana}--\p{Katakana}]])+|[\p{Han}\p{Hiragana}\p{Katakana}]");
 re!(CODE_LINES, r"(?:^|\s)hl:\s*(\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*)");
+re!(FIRST_LINE, r"(?:^|\s)ln:\s*(false\b|\d{1,7}\b)");
 re!(IMG_SIZE, r"^\s*(\d+)(?:x(\d+))?\s*$");
 
 #[derive(Serialize)]
@@ -760,7 +761,9 @@ impl Renderer<'_> {
                             let lang = info.split([' ', ',', '{', ':']).next().unwrap_or("");
                             // The Codeblock Customizer plugin marks lines with "hl:3,5-7".
                             let marked = CODE_LINES.captures(info).map(|c| c[1].replace(char::is_whitespace, ""));
-                            self.code_block(if lang == "hl" { "" } else { lang }, marked, code);
+                            // It also numbers them, from "ln:5" on or not at all with "ln:false".
+                            let first = FIRST_LINE.captures(info).map_or(Some(1), |c| c[1].parse().ok());
+                            self.code_block(if matches!(lang, "hl" | "ln") { "" } else { lang }, marked, first, code);
                         }
                         Tag::HtmlBlock => {
                             let mut html = String::new();
@@ -1344,12 +1347,19 @@ impl Renderer<'_> {
         self.out.push_str(if details { "</div><div class=callout-fold></div></summary><div class=callout-content>" } else { "</div></div><div class=callout-content>" });
     }
 
-    fn code_block(&mut self, lang: &str, marked: Option<String>, code: String) {
+    fn code_block(&mut self, lang: &str, marked: Option<String>, first: Option<usize>, code: String) {
         let lang = if lang == "undefined" { "" } else { lang };
         let id = self.doc.code.len();
         self.out.push_str("<pre");
         if let Some(m) = marked {
             let _ = write!(self.out, " data-hl=\"{m}\"");
+        }
+        let lines = code.bytes().filter(|&b| b == b'\n').count();
+        let low = lang.to_lowercase();
+        let plain = low == "mermaid" || self.vault.prefs.plain_code.iter().any(|p| p.strip_suffix('*').map_or(low == *p, |start| low.starts_with(start)));
+        if let (Some(n), false, 1..) = (first, plain, lines) {
+            let digits = (n + lines - 1).to_string().len().max(2);
+            let _ = write!(self.out, " data-ln={n} style=\"--mv-ln:{digits}ch\"");
         }
         if !lang.is_empty() {
             let _ = write!(self.out, " data-c={id} data-l=\"");
@@ -1365,7 +1375,6 @@ impl Renderer<'_> {
             esc(lang, &mut self.out);
             self.out.push_str("\">");
         }
-        let lines = code.bytes().filter(|&b| b == b'\n').count();
         if lines > 400 {
             // Off-screen groups are skipped by the layout engine.
             let mut rest = code.as_str();

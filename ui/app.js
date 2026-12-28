@@ -14,7 +14,7 @@ const spaces = new Map();
 let tabs = [], tab = null; // tab: {space, hist: [{path, anchor, y}], at, side}
 let vaults = [], cur = null, seq = 0, toc = [], loading = Promise.resolve();
 const api = (name, args = '') => `/api/${name}?v=${tab.space.id}${args}`;
-let ui = {theme: null, fs: null, side: true, aside: true, props: false, look: true, css: true, outline: true, snippets: {html: true, pdf: false}, exportLook: {html: true, pdf: true}, last: {}, open: {}};
+let ui = {theme: null, fs: null, side: true, aside: true, props: false, look: true, css: true, nums: null, outline: true, snippets: {html: true, pdf: false}, exportLook: {html: true, pdf: true}, last: {}, open: {}};
 
 let ob = {}; // appearance chosen in Obsidian
 // A single file opened from outside a vault starts without the sidebar; showing it there is not saved.
@@ -30,6 +30,8 @@ const reading = () => {
   return [v.readableLineLength && 'is-readable-line-width', v.rightToLeft && 'rtl', v.showIndentGuide && 'show-indentation-guide', v.showProperties && 'show-properties',
     v.foldHeading && 'allow-fold-headings', v.foldIndent && 'allow-fold-lists'].filter(Boolean);
 };
+/** Whether code has line numbers: as chosen here, or else as the Codeblock Customizer plugin has it. */
+const numbered = () => ui.nums ?? !!ob.view?.lineNumbers;
 const obBase = () => ({obsidian: 'dark', moonstone: 'light'})[ob.theme] || (dark.matches ? 'dark' : 'light');
 let exporting = null; // {light, use, y, open} while a note is being exported
 const base = () => exporting?.light ? 'light' : ui.theme || obBase();
@@ -49,9 +51,10 @@ function wanted(o) {
 }
 function showLooks(on) {
   $('looks').hidden = !on; $('looks-button').ariaExpanded = on;
-  $('use-look').checked = ui.look; $('use-css').checked = ui.css;
+  $('use-look').checked = ui.look; $('use-css').checked = ui.css; $('use-nums').checked = numbered();
 }
-$('looks').onchange = () => {
+$('looks').onchange = e => {
+  if (e.target.id === 'use-nums') { ui.nums = e.target.checked; save(); return look(); }
   const was = base(); ui.look = $('use-look').checked; ui.css = $('use-css').checked; save();
   if (tab) restyle(tab.space.look);
   if (base() !== was) recolour();
@@ -74,6 +77,7 @@ function look() {
   set('--fs', size() + 'px'); set('--accent', ob.accentColor);
   set('--text-font', quote(ob.textFontFamily)); set('--mono-font', quote(ob.monospaceFontFamily)); set('--ui-font', quote(ob.interfaceFontFamily));
   document.body.classList.toggle('themed', !!ob.themed); root.classList.toggle('stock', !!ob.stock);
+  document.body.classList.toggle('mv-nums', numbered());
   document.body.classList.toggle('noside', !sideOn());
   document.body.classList.toggle('noaside', !ui.aside);
   regrowSoon();
@@ -449,15 +453,26 @@ function markLines(pre) {
     mark.append(r.extractContents()); r.insertNode(mark);
   }
 }
+/** Puts a mark at the start of each line, whose number is only drawn: copying and finding text do not see it. */
+function numberLines(pre) {
+  if (!pre.dataset.ln) return;
+  const w = document.createTreeWalker(pre.firstChild, NodeFilter.SHOW_TEXT); let i = +pre.dataset.ln, fresh = true;
+  for (let n = w.nextNode(); n;) {
+    if (fresh && n.length) { const m = el('span', 'mv-ln'); m.dataset.i = i++; n.before(m); fresh = false; }
+    const at = n.data.indexOf('\n') + 1; if (at) fresh = true;
+    if (at && at < n.length) w.currentNode = n = n.splitText(at); else n = w.nextNode();
+  }
+}
 const paint = pre => pre._paint ||= draw(pre);
 async function draw(pre) {
   if (pre.dataset.l?.toLowerCase() === 'mermaid') return diagram(pre);
+  numberLines(pre); if (!pre.dataset.c) return;
   const html = await (await fetch(`/api/code?doc=${pre._doc}&i=${pre.dataset.c}`)).text();
-  if (html && pre.isConnected) { pre.firstChild.innerHTML = html; markLines(pre); if (!$('findbar').hidden) find(false); }
+  if (html && pre.isConnected) { pre.firstChild.innerHTML = html; markLines(pre); numberLines(pre); if (!$('findbar').hidden) find(false); }
 }
 function prepare(scope, d) {
   for (const p of scope.querySelectorAll('pre')) {
-    if (p.dataset.c) { p._doc = d.doc; seen.observe(p); }
+    if (p.dataset.c || p.dataset.ln) { p._doc = d.doc; seen.observe(p); }
     markLines(p); p.append(el('button', 'mv-copy copy-code-button', 'Copy'));
   }
   for (const l of scope.querySelectorAll('.task-list-item')) l.parentElement.classList.add('contains-task-list');
@@ -863,7 +878,7 @@ const undo = old => { for (const [e, s] of old.reverse()) { e.setAttribute('styl
 async function everything() {
   await loading;
   const pics = [...doc.querySelectorAll('img')].map(i => { i.loading = 'eager'; return i; }).filter(i => !i.complete);
-  const pres = [...doc.querySelectorAll('pre[data-c]')].map(p => { seen.unobserve(p); return paint(p); });
+  const pres = [...doc.querySelectorAll('pre[data-c],pre[data-ln]')].map(p => { seen.unobserve(p); return paint(p); });
   const come = pics.map(i => new Promise(r => { i.addEventListener('load', r); i.addEventListener('error', r); }));
   await Promise.race([Promise.all([...pres, ...come]), later(20000)]);
 }

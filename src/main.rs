@@ -270,7 +270,7 @@ impl App {
                     let _ = tx.send(Change::Style);
                 }
                 let kind = |p: &PathBuf| {
-                    if ["app.json", "workspace.json"].iter().any(|f| *p == config.join(f)) {
+                    if ["app.json", "workspace.json", "community-plugins.json", "plugins/codeblock-customizer/data.json"].iter().any(|f| *p == config.join(f)) {
                         Some(Change::Settings)
                     } else if p.starts_with(config.join("snippets")) || p.starts_with(config.join("themes")) || *p == config.join("appearance.json") {
                         Some(Change::Style)

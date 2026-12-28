@@ -43,6 +43,9 @@ pub struct Prefs {
     pub user_ignore_filters: Vec<String>,
     /// The file explorer's order, such as `alphabetical` or `byModifiedTimeReverse`.
     pub sort_order: String,
+    /// Whether the Codeblock Customizer plugin numbers the lines of code, and the languages it leaves alone, such as `ad-*`.
+    pub line_numbers: bool,
+    pub plain_code: Vec<String>,
 }
 
 impl Prefs {
@@ -54,7 +57,12 @@ impl Prefs {
         let app = json("app.json");
         let flag = |k: &str, d: bool| app[k].as_bool().unwrap_or(d);
         let filters = app["userIgnoreFilters"].as_array().into_iter().flatten().filter_map(|f| f.as_str());
+        let on = json("community-plugins.json").as_array().is_some_and(|a| a.iter().any(|p| p == "codeblock-customizer"));
+        let plugin = if on { json("plugins/codeblock-customizer/data.json") } else { Default::default() };
+        let plain = plugin["ExcludeLangs"].as_str().unwrap_or("dataview, ad-*").split(',');
         Prefs {
+            line_numbers: on && plugin["pluginSettings"]["codeblock"]["enableLineNumbers"].as_bool().unwrap_or(true),
+            plain_code: plain.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect(),
             strict_line_breaks: flag("strictLineBreaks", false),
             readable_line_length: flag("readableLineLength", true),
             show_inline_title: flag("showInlineTitle", true),

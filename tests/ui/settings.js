@@ -61,6 +61,20 @@ test(async () => {
   // Marked lines, also where a coloured token runs over several of them.
   const box = document.createElement('div'); box.innerHTML = '<pre data-hl="2,4-5,9"><code>one\n<i>two\nthree\nfour</i>\nfive\n</code></pre>'; doc.append(box); prepare(box, {});
   await until('marks lines of code', () => [...box.querySelectorAll('.mv-hl')].map(m => m.textContent).join('|') === 'two\n|four\nfive\n' && box.querySelector('code').textContent === 'one\ntwo\nthree\nfour\nfive\n' && box.querySelectorAll('.mv-hl')[1].querySelector('i').textContent === 'four'); box.remove();
+  // Line numbers follow the plugin until chosen in the app, and stay out of the text.
+  const on = () => document.body.classList.contains('mv-nums'), padded = () => parseFloat(css('pre>code', 'paddingLeft')) > 20;
+  await until('off without the plugin', () => !on() && !padded());
+  outside('community-plugins.json ["codeblock-customizer"]'); await until('on with the plugin', () => on() && padded()); await wait(300);
+  const nb = document.createElement('div'); nb.innerHTML = '<pre data-ln="9" data-hl="2" style="--mv-ln:2ch"><code>one\n<i>two\n\nfour</i>\n<span class=ck style="content-visibility:visible">five ' + 'word '.repeat(300) + '\nsix\n</span></code></pre>'; doc.append(nb);
+  const plainText = nb.textContent; prepare(nb, {}); await paint(nb.firstChild);
+  const lns = [...nb.querySelectorAll('.mv-ln')], codeEl = nb.querySelector('code'), pad = () => parseFloat(getComputedStyle(codeEl).paddingLeft);
+  await until('numbers each line once', () => lns.map(m => m.dataset.i).join() === '9,10,11,12,13,14' && codeEl.textContent === plainText && lns[1].closest('.mv-hl'));
+  const xs = n => { const r = document.createRange(); r.selectNodeContents(n); return r.getClientRects()[0].left; }, texts = lns.map(m => m.nextSibling).filter(n => n.data.trim());
+  await until('all lines start at the same place', () => new Set(texts.map(n => Math.round(xs(n)))).size === 1);
+  getSelection().selectAllChildren(codeEl); await until('numbers are not copied', () => !/\d/.test(String(getSelection())) && String(getSelection()).trim().split('\n').length === 6); getSelection().removeAllRanges();
+  showLooks(true); await until('the switch shows it', () => $('use-nums').checked); $('use-nums').click();
+  await until('switched off', () => ui.nums === false && pad() === 0 && ui.look && ui.css); $('use-nums').click(); await until('and on again', () => ui.nums === true && pad() > 20); showLooks(false); nb.remove();
+  outside('community-plugins.json []'); await until('the choice stays', () => ob.view.lineNumbers === false && on() && padded()); ui.nums = null; look(); await wait(300);
   // As in Obsidian, the margins may be up to four values.
   document.body.style.setProperty('--file-margins', '8px 30px'); document.body.classList.add('readable');
   await until('margins of a theme', () => { const s = getComputedStyle(doc); return s.paddingLeft === '30px' && s.paddingRight === '30px' && s.paddingTop === '8px' && s.maxWidth === '700px'; });

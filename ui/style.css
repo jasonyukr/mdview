@@ -125,6 +125,8 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 .linux :where(#doc,#peek) :where(pre) code{padding-bottom:.85em;margin-bottom:-.85em}
 .mv-hl{display:block;background:rgba(var(--color-yellow-rgb),.2)}
 .ck{display:block;content-visibility:auto;width:fit-content;min-width:100%}
+.mv-ln{display:none}.mv-nums #doc .mv-ln{display:inline}.mv-ln::before{content:attr(data-i);position:absolute;left:0;width:var(--mv-ln);text-align:right;color:var(--text-faint);font-style:normal;font-weight:var(--font-normal)}
+.mv-nums #doc pre[data-ln]{--mv-gut:calc(var(--mv-ln) + 1.2em)}.mv-nums #doc pre[data-ln]>code{position:relative;padding-left:var(--mv-gut)}.mv-nums #doc pre[data-ln] .ck{position:relative;margin-left:calc(-1*var(--mv-gut));padding-left:var(--mv-gut);min-width:calc(100% + var(--mv-gut))}
 .mv-copy{position:absolute;right:6px;top:6px;padding:2px 8px;font:12px var(--font-interface);color:var(--soft);background:var(--bg);border:1px solid var(--line);opacity:0;-webkit-user-select:none}
 pre:hover>.mv-copy,.mv-copy:focus-visible{opacity:1}.mv-copy:hover{color:var(--ink)}
 .mv-tw,:where(.el-table){overflow:auto hidden;margin:1em 0}:where(#doc,#peek) table{border-collapse:collapse;font-size:var(--table-text-size);font-variant-numeric:tabular-nums;background:var(--table-background)}
