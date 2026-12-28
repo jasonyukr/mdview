@@ -1,7 +1,7 @@
-:root{color-scheme:light;--bg:#fff;--panel:#f3f5f6;--ink:#1c2427;--soft:#5d6a70;--faint:#8b979c;--line:#dfe4e6;--hover:#e6eaec;--accent:#0b6b74;--accent-h:186;--accent-s:83%;--accent-l:25%;--sel:color-mix(in srgb,var(--accent) 20%,transparent);--code:#f5f7f8;--mark:#ffe58a;--find:#ffc94d;
+:root{color-scheme:light;--bg:#fff;--panel:#f3f5f6;--ink:#1c2427;--soft:#5d6a70;--faint:#8b979c;--line:#dfe4e6;--hover:#e6eaec;--accent:#0b6b74;--accent-h:186;--accent-s:83%;--accent-l:25%;--sel:color-mix(in srgb,var(--accent) 20%,transparent);--code:#f5f7f8;--mark:#ffe58a;--hit:#ffc2ea;--hit-ink:#1c2427;--find:#ff62c0;
 --kw:#a0307c;--str:#28713a;--com:#76838a;--num:#9a5200;--fnc:#1f5fb0;--typ:#0b6b74;--add:#e0f3e4;--del:#fbe4e2;--addt:#1d6b31;--delt:#a3271f;
 --fs:15.5px}
-:root.dark{color-scheme:dark;--bg:#171b1d;--panel:#111416;--ink:#d9dfe1;--soft:#98a4a9;--faint:#6f7b80;--line:#2a3134;--hover:#20262a;--accent:#63bfc6;--accent-h:184;--accent-s:46%;--accent-l:58%;--sel:color-mix(in srgb,var(--accent) 26%,transparent);--code:#1e2326;--mark:#6b5a18;--find:#a87a12;
+:root.dark{color-scheme:dark;--bg:#171b1d;--panel:#111416;--ink:#d9dfe1;--soft:#98a4a9;--faint:#6f7b80;--line:#2a3134;--hover:#20262a;--accent:#63bfc6;--accent-h:184;--accent-s:46%;--accent-l:58%;--sel:color-mix(in srgb,var(--accent) 26%,transparent);--code:#1e2326;--mark:#6b5a18;--hit:#7d2a63;--hit-ink:#fff;--find:#e84fa9;
 --kw:#e08cc4;--str:#8fc79a;--com:#7d898e;--num:#e0a765;--fnc:#86b4ec;--typ:#63bfc6;--add:#1b3523;--del:#40211f;--addt:#97d5a4;--delt:#f0a49d}
 /* Obsidian's variable names: snippets may read or override any of these. */
 body{--mono-rgb-0:255,255,255;--mono-rgb-100:0,0,0;--color-red-rgb:233,49,71;--color-red:rgb(233,49,71);--color-orange-rgb:236,117,0;--color-orange:rgb(236,117,0);--color-yellow-rgb:224,172,0;--color-yellow:rgb(224,172,0);--color-green-rgb:8,185,78;--color-green:rgb(8,185,78);--color-cyan-rgb:0,191,188;--color-cyan:rgb(0,191,188);--color-blue-rgb:8,109,221;--color-blue:rgb(8,109,221);--color-purple-rgb:120,82,238;--color-purple:rgb(120,82,238);--color-pink-rgb:213,57,132;--color-pink:rgb(213,57,132);--color-base-00:var(--bg);--color-base-05:#fafbfb;--color-base-10:#f5f7f8;--color-base-20:var(--panel);--color-base-25:#eceff0;--color-base-30:var(--line);--color-base-35:#cfd6d9;--color-base-40:#b4bdc1;--color-base-50:var(--faint);--color-base-60:#758288;--color-base-70:var(--soft);--color-base-100:var(--ink);
@@ -48,7 +48,7 @@ body{display:flex;background:var(--background-primary);color:var(--text-normal);
 button,input{font:inherit;color:inherit}
 button{background:none;border:0;border-radius:6px;padding:0;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-1px}#scroll:focus{outline:none}
-mark{background:var(--mark);color:inherit;border-radius:3px}
+mark{background:var(--hit);color:var(--hit-ink);border-radius:3px}
 :is(.mv-bar,#findbar,#tabs) svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;display:block}svg .fill{fill:currentColor}
 .mv-bar{height:44px;flex:none}
 #side{width:260px;flex:none;background:var(--background-secondary);border-right:1px solid var(--background-modifier-border);display:flex;flex-direction:column}
@@ -155,7 +155,8 @@ pre:hover>.mv-copy,.mv-copy:focus-visible{opacity:1}.mv-copy:hover{color:var(--i
 .mv-empty{padding:14vh 0;text-align:center;color:var(--soft);font-size:14px}.mv-empty h2{color:var(--ink);font-size:20px!important}.mv-empty button{padding:7px 14px;border:1px solid var(--line);margin:4px}.mv-empty button:hover{background:var(--hover)}
 /* Text that is drawn by its background, such as a gradient, would vanish behind the mark. */
 .mv-plain{background:none!important;-webkit-text-fill-color:var(--text-normal)!important}
-::highlight(find){background-color:var(--mark)}::highlight(cur){background-color:var(--find);color:#000}
+/* What a search matched has a colour that no ==highlight== of a note has. */
+::highlight(find){background-color:var(--hit);color:var(--hit-ink)}::highlight(cur){background-color:var(--find);color:#000}
 .s-punctuation{color:var(--code-punctuation)}.s-comment,.s-comment .s-punctuation{color:var(--code-comment)}.s-string,.s-string .s-punctuation{color:var(--code-string)}.s-constant{color:var(--code-value)}.s-keyword,.s-storage{color:var(--code-keyword)}.s-storage.s-type,.s-support.s-type{color:var(--code-property)}.s-entity.s-name,.s-support.s-function,.s-variable.s-function{color:var(--code-function)}.s-entity.s-name.s-tag{color:var(--code-tag)}.s-keyword.s-operator{color:var(--code-operator)}
 .s-diff .s-inserted{background:var(--add);color:var(--addt)}.s-diff .s-deleted{background:var(--del);color:var(--delt)}.s-meta.s-diff{color:var(--soft)}.s-markup.s-inserted{color:var(--addt);background:var(--add)}.s-markup.s-deleted{color:var(--delt);background:var(--del)}
 @media(max-width:900px){#aside{display:none}}@media(max-width:640px){:where(#doc){padding-inline:22px}#words{display:none}}
