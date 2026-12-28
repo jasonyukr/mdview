@@ -14,6 +14,7 @@ In priority order. macOS comes first, and CSS support must not regress.
 - [x] **PDFs and other attachments in the sidebar**: PDFs, images, audio and video open inside the app, as in Obsidian; other files open in their own app
 - [x] **Callout icons**, including `--callout-icon` and the fold arrow
 - [x] **Drag and drop** says what a drop will do, and names files that cannot be opened
+- [x] **Export to PDF** (⇧⌘P) and to a single HTML file with everything inside (⌘P), with or without an outline and CSS snippets
 - [x] **App icon**, and a document icon for `.md` files
 
 ## 2. Confidence
@@ -47,7 +48,7 @@ In priority order. macOS comes first, and CSS support must not regress.
 
 - [ ] First compile of the port, using `linux/Dockerfile`
 - [ ] Run the tests there, including the case-sensitive file name test
-- [ ] Check the window on X11 and Wayland, the Ctrl shortcuts, and opening and revealing files
+- [ ] Check the window on X11 and Wayland, the Ctrl shortcuts, exporting, and opening and revealing files
 - [ ] Test `install-linux.sh`, then remove the "not yet tested" note from the README
 
 ## 5. Sharing with others

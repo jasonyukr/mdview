@@ -74,6 +74,7 @@ fn run(t: &Tmp, script: &str, args: &[PathBuf], outside: impl Fn(&str)) -> Vec<S
             .args(args)
             .env("MDVIEW_CONFIG", t.path("state.json"))
             .env("MDVIEW_SCRIPT", t.path("script.js"))
+            .env("MDVIEW_EXPORT", t.path("out"))
             .stderr(Stdio::piped())
             .spawn()
             .unwrap(),
@@ -157,6 +158,63 @@ fn tabs() {
 fn drops() {
     let t = sample();
     run(&t, "drop", &[t.path("v/One.md")], |_| {});
+}
+
+/// Exports a note that has one of everything, then looks at the files. `MDVIEW_KEEP=<folder>` keeps them.
+#[test]
+fn exports() {
+    let t = sample();
+    let code = "```rust\nfn main() {}\n```\n";
+    let note = format!(
+        "---\nkey: value\n---\n# Top\n[[#Folded|within]] [[Two|elsewhere]] [web](https://example.com/x) #tag\n\n![[pic.svg]] ![[pic.svg]] ![[한 글.svg]]\n\n![[clip.mp4]] ![[a.pdf#page=2]] ![[Three]]\n\n\
+         > [!tip]- Closed\n> inside a callout\n\n$$x^2$$\n\n## Folded\nin a folded part\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n<style>p{{color:red}}</style>\n\n<b onclick=\"evil()\">raw</b>\n\n{}{code}\nthe end </style><script>evil()</script>\n",
+        "filler text\n\n".repeat(120)
+    );
+    t.write("v/All.md", &note);
+    t.write("v/한 글.svg", &PIC.replace("green", "blue"));
+    t.write("v/clip.mp4", "not really a video");
+    t.write("v/a.pdf", "%PDF-1.4 nothing");
+    // Nothing listens there.
+    t.write("v/Bad.md", "<div style=\"background:url(http://127.0.0.1:9/x.png)\">x</div>\n");
+    t.write("v/Blocked.md", "x\n");
+    std::fs::create_dir_all(t.path("out/Blocked.html/in the way")).unwrap();
+    std::fs::create_dir_all(t.path("out/Blocked.pdf/in the way")).unwrap();
+    t.write("v/.obsidian/snippets/s.css", ".snippet-mark{color:red} body{color:#c3c8c6} h1,h2{color:#bf465b;background:linear-gradient(to right,red,blue);-webkit-background-clip:text;-webkit-text-fill-color:transparent} @import \"https://example.com/i.css\";");
+    t.write("v/.obsidian/appearance.json", r#"{"enabledCssSnippets":["s"]}"#);
+    let log = run(&t, "export", &[t.path("v/All.md")], |_| t.write("v/.obsidian/appearance.json", "{}"));
+    for f in ["All.html", "All.pdf"] {
+        assert!(log.contains(&format!("REVEAL {}", t.path("out").join(f).display())), "{log:#?}");
+    }
+
+    let html = std::fs::read_to_string(t.path("out/All.html")).unwrap();
+    let has = |s: &str| assert!(html.contains(s), "missing {s}");
+    let lacks = |s: &str| assert!(!html.contains(s), "still has {s}");
+    assert!(html.starts_with("<!doctype html>\n<html"));
+    ["<meta charset=\"utf-8\">", "<title>All</title>", "default-src 'none'", "theme-dark", ".snippet-mark"].iter().for_each(|s| has(s));
+    ["inside a callout", "in a folded part", "third", "the end", "<math", "s-storage"].iter().for_each(|s| has(s));
+    // Every file is inside, and nothing refers to the app, the vault or the web any more.
+    assert_eq!(html.matches("src=\"data:image/svg+xml;base64,").count(), 3);
+    ["src=\"data:video/mp4;base64,", "src=\"data:application/pdf;base64,JVBERi0xLjQgbm90aGluZw==#page=2\""].iter().for_each(|s| has(s));
+    ["mdview://", "/file/", "@import", "<script", "onclick", "data-n=", "mv-copy\"", "mv-copy copy", "class=\"mv-folded", "loading=\"lazy"].iter().for_each(|s| lacks(s));
+    lacks(t.0.to_str().unwrap());
+    // Links: within the note and to the web they work, to other notes they are plain text.
+    [" href=\"#h%3afolded\"", "class=\"mv-row\"", "id=\"toc\"", "href=\"https://example.com/x\""].iter().for_each(|s| assert!(html.to_lowercase().contains(s), "missing {s}"));
+    lacks("href=\"Two\" ");
+
+    let pdf = std::fs::read(t.path("out/All.pdf")).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    let text = String::from_utf8_lossy(&pdf);
+    let pages = text.split("/Type /Page").skip(1).filter(|s| !s.starts_with('s')).count();
+    assert!((3..12).contains(&pages), "{pages} pages");
+    // Links to the web work; none lead back into the app.
+    assert!(text.contains("(https://example.com/x)") && !text.contains("mdview://"));
+    let left: Vec<_> = std::fs::read_dir(t.path("out")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains(".part")).collect();
+    assert!(left.is_empty(), "{left:?}");
+    if let Some(keep) = std::env::var_os("MDVIEW_KEEP").map(PathBuf::from) {
+        for f in ["All.html", "All.pdf"] {
+            std::fs::copy(t.path("out").join(f), keep.join(f)).unwrap();
+        }
+    }
 }
 
 #[test]

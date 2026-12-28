@@ -1,0 +1,116 @@
+//! What `src/export.rs` writes.
+use mdview::export::{Resource, download, fill, read, save, with_extension};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(files: &[(&str, &str)]) -> Tmp {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let d = std::env::temp_dir().join(format!("mdview-export-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&d).unwrap();
+    for (f, text) in files {
+        std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+        std::fs::write(d.join(f), text).unwrap();
+    }
+    Tmp(d)
+}
+
+fn res(mime: &str, b: &[u8]) -> Option<Resource> {
+    Some((mime.to_owned(), b.to_vec()))
+}
+
+fn filled(html: &str, r: &[Option<Resource>]) -> String {
+    let mut out = vec![];
+    fill(&mut out, html, "TOK", r).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn placeholders_become_data_urls() {
+    let r = [res("image/png", b"abc"), res("text/css", b"a"), res("audio/mpeg", b"")];
+    assert_eq!(filled("no files", &[]), "no files");
+    assert_eq!(filled(r#"<img src="TOK:0;">"#, &r), r#"<img src="data:image/png;base64,YWJj">"#);
+    // Padding, a fragment behind it, repeats, any order, and an empty file.
+    assert_eq!(filled("TOK:1;#page=2 TOK:0; TOK:1;", &r), "data:text/css;base64,YQ==#page=2 data:image/png;base64,YWJj data:text/css;base64,YQ==");
+    assert_eq!(filled("TOK:2;", &r), "data:audio/mpeg;base64,");
+    assert_eq!(filled("한글 TOK:0; 끝; TOK", &r), "한글 data:image/png;base64,YWJj 끝; TOK");
+}
+
+#[test]
+fn every_index_finds_its_own_file() {
+    let r: Vec<_> = (0..12u8).map(|i| res("a/b", &[i])).collect();
+    assert_eq!(filled("TOK:1;|TOK:11;", &r), "data:a/b;base64,AQ==|data:a/b;base64,Cw==");
+}
+
+#[test]
+fn unreadable_files_leave_nothing_pointing_outside() {
+    assert_eq!(filled("[TOK:0;][TOK:7;]", &[None]), "[data:,][data:,]");
+    for bad in ["TOK:", "TOK:x;", "TOK:1"] {
+        assert!(fill(&mut vec![], bad, "TOK", &[None, None]).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn saving_replaces_whole_files_only() {
+    let t = tmp(&[("Old.html", "old")]);
+    let p = t.0.join("Old.html");
+    assert!(save(&p, "TOK:broken", "TOK", &[]).is_err());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "old");
+    save(&p, "new TOK:0;", "TOK", &[res("a/b", b"a")]).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "new data:a/b;base64,YQ==");
+    assert!(save(&t.0.join("no/such/folder.html"), "x", "TOK", &[]).is_err());
+    assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 1, "no partial file stays behind");
+}
+
+#[test]
+fn chosen_names_get_the_extension() {
+    let f = |p: &str, e: &str| with_extension(p.into(), e).to_string_lossy().into_owned();
+    assert_eq!(f("/a/Note.pdf", "pdf"), "/a/Note.pdf");
+    assert_eq!(f("/a/Note.PDF", "pdf"), "/a/Note.PDF");
+    assert_eq!(f("/a/Note", "html"), "/a/Note.html");
+    assert_eq!(f("/a/Version 1.2", "pdf"), "/a/Version 1.2.pdf");
+}
+
+#[test]
+fn files_are_read_with_their_type() {
+    let t = tmp(&[("p.svg", "<svg/>"), ("odd.zzz", "?")]);
+    assert_eq!(read(&t.0.join("p.svg")), res("image/svg+xml", b"<svg/>"));
+    assert_eq!(read(&t.0.join("odd.zzz")).unwrap().0, "application/octet-stream");
+    assert_eq!(read(&t.0.join("none.png")), None);
+}
+
+/// Answers one request on this machine and returns its address.
+fn serve(head: &'static str, body: &'static [u8]) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/pic?a=[1]", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let _ = s.read(&mut [0; 4096]);
+        write!(s, "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+        s.write_all(body).unwrap();
+    });
+    url
+}
+
+#[test]
+fn pictures_from_the_web_are_downloaded() {
+    assert_eq!(download(&serve("200 OK\r\nContent-Type: image/PNG; charset=x", b"\x00\xffpic")), res("image/png", b"\x00\xffpic"));
+}
+
+#[test]
+fn failed_downloads_are_not_embedded() {
+    assert_eq!(download(&serve("404 Not Found\r\nContent-Type: image/png", b"gone")), None);
+    assert_eq!(download(&serve("200 OK\r\nContent-Type: text/html", b"please log in")), None);
+    assert_eq!(download(&serve("200 OK\r\nContent-Type: image/png\"><script>", b"x")), None);
+    assert_eq!(download(&serve("302 Found\r\nLocation: file:///etc/hosts", b"")), None);
+    for u in ["file:///etc/hosts", "-o/tmp/x", "ftp://127.0.0.1/x", ""] {
+        assert_eq!(download(u), None, "{u}");
+    }
+}

@@ -1399,12 +1399,17 @@ dependencies = [
 name = "mdview"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "getrandom",
  "ignore",
  "imagesize",
  "mime_guess",
  "muda",
  "notify",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "percent-encoding",
  "pulldown-cmark",
  "pulldown-latex",

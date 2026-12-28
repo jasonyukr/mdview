@@ -1,5 +1,8 @@
+#[cfg(target_os = "macos")]
+mod pdf;
 mod platform;
 
+use mdview::export;
 use mdview::render::{self, Doc, stem};
 use mdview::vault::{LinkCache, Prefs, Vault, appearance, can_open, is_note, read_text, root_for};
 #[cfg(target_os = "macos")]
@@ -29,6 +32,9 @@ enum Msg {
     PickFolder,
     Quit,
     Open(PathBuf),
+    /// Ask where to save a note, as "pdf" or "html"; the text is its title.
+    Export(&'static str, String),
+    Print,
 }
 
 /// An open vault, or a loose note with its neighbours. Tabs refer to it by id.
@@ -85,6 +91,8 @@ struct App {
     config: Mutex<Value>,
     config_path: PathBuf,
     nonce: String,
+    /// Where the export under way goes.
+    target: Mutex<Option<PathBuf>>,
     proxy: Mutex<EventLoopProxy<Msg>>,
 }
 
@@ -295,6 +303,40 @@ impl App {
         });
     }
 
+    /// An export is over. On success the new file is shown in the file manager.
+    fn exported(&self, r: Result<&Path, String>, missing: usize) {
+        let text = match r {
+            Ok(p) => {
+                platform::reveal(p);
+                (missing > 0).then(|| format!("Saved, but {missing} {} could not be included", if missing == 1 { "file" } else { "files" }))
+            }
+            Err(e) => Some(format!("The note could not be saved: {e}")),
+        };
+        self.send(Msg::Js(format!("app.exported({})", json!(text))));
+    }
+
+    /// Finish the page's HTML with the files it lists and save it.
+    fn export_html(&self, m: &Value) {
+        use rayon::prelude::*;
+        let Some(path) = self.target.lock().unwrap().take() else { return self.exported(Err("no file was chosen".into()), 0) };
+        let urls: Vec<&str> = m["urls"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let get = |u: &&str| match u.strip_prefix(ORIGIN) {
+            Some(p) => {
+                let (id, rel) = p.split(['?', '#']).next()?.strip_prefix("/file/")?.split_once('/')?;
+                let v = self.space(id.parse().ok()?)?.vault();
+                export::read(&v.abs(v.get(&mdview::vault::decode(rel))?))
+            }
+            None => export::download(u),
+        };
+        let files: Vec<_> = urls.par_iter().map(get).collect();
+        let missing = files.iter().filter(|f| f.is_none()).count();
+        let r = match (m["html"].as_str(), m["token"].as_str().filter(|t| !t.is_empty())) {
+            (Some(html), Some(token)) => export::save(&path, html, token, &files).map_err(|e| e.to_string()),
+            _ => Err("the page sent nothing".into()),
+        };
+        self.exported(r.map(|_| path.as_path()), missing);
+    }
+
     fn save(&self, f: impl FnOnce(&mut Value)) {
         let mut c = self.config.lock().unwrap();
         f(&mut c);
@@ -461,6 +503,12 @@ impl App {
             "quit" => self.send(Msg::Quit),
             "pick" => self.send(Msg::PickFolder),
             "vault" => self.open(Path::new(arg), true),
+            "export" => self.send(Msg::Export(if arg == "pdf" { "pdf" } else { "html" }, m["value"].as_str().unwrap_or("Note").to_owned())),
+            "print" => self.send(Msg::Print),
+            "html" => {
+                let app = self.clone();
+                std::thread::spawn(move || app.export_html(&m["value"]));
+            }
             #[cfg(feature = "ui-test")]
             "dragged" => {
                 let paths = || m["value"]["paths"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
@@ -542,6 +590,15 @@ fn dragged(e: DragDropEvent) -> Vec<Msg> {
         }
         _ => vec![],
     }
+}
+
+/// Asks for the file to export to; `None` when the user changed their mind.
+fn ask_target(kind: &str, title: &str) -> Option<PathBuf> {
+    #[cfg(feature = "ui-test")]
+    if let Some(d) = std::env::var_os("MDVIEW_EXPORT") {
+        return Some(PathBuf::from(d).join(format!("{title}.{kind}")));
+    }
+    rfd::FileDialog::new().set_title("Export").set_file_name(format!("{title}.{kind}")).add_filter(kind.to_uppercase(), &[kind]).save_file()
 }
 
 /// What a changed file on disk affects.
@@ -712,6 +769,9 @@ fn menu() -> Menu {
         &item("obsidian", "Open in Obsidian", "cmd+KeyE"),
         &item("reveal", "Show in Finder", "cmd+shift+KeyR"),
         &sep(),
+        &item("html", "Export to HTML…", "cmd+KeyP"),
+        &item("pdf", "Export to PDF…", "cmd+shift+KeyP"),
+        &sep(),
         &item("closetab", "Close Tab", "cmd+KeyW"),
     ]);
     let edit = Submenu::new("Edit", true);
@@ -793,6 +853,7 @@ fn main() {
         tabs,
         config: Mutex::new(config.clone()),
         config_path,
+        target: Mutex::default(),
         nonce: seed.iter().map(|b| format!("{b:02x}")).collect(),
         proxy: Mutex::new(proxy.clone()),
     });
@@ -883,6 +944,8 @@ fn main() {
     });
 
     let mut shown = false;
+    #[cfg(target_os = "macos")]
+    let mut _printing = None;
     // Set while a move or resize still has to be saved.
     let mut save_at: Option<Instant> = None;
     event_loop.run(move |event, _, flow| {
@@ -936,6 +999,39 @@ fn main() {
                 Msg::Zoom => window.set_maximized(!window.is_maximized()),
                 Msg::Title(t) => window.set_title(&t),
                 Msg::Open(p) => app.open(&p, false),
+                // Elsewhere the system's print dialog asks for the file.
+                Msg::Export("pdf", _) if !cfg!(target_os = "macos") => app.send(Msg::Js("app.export('pdf')".into())),
+                Msg::Export(kind, title) => {
+                    if let Some(p) = ask_target(kind, &title) {
+                        let full = export::with_extension(p.clone(), kind);
+                        if full != p && full.exists() {
+                            // The dialog did not ask about replacing this one.
+                            app.exported(Err(format!("{} already exists", full.display())), 0);
+                        } else {
+                            *app.target.lock().unwrap() = Some(full);
+                            app.send(Msg::Js(format!("app.export({})", json!(kind))));
+                        }
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                Msg::Print => {
+                    if let Some(path) = app.target.lock().unwrap().take() {
+                        let a = app.clone();
+                        _printing = Some(pdf::save(&webview, &path.clone(), move |ok| {
+                            a.exported(if ok { Ok(&path) } else { Err("macOS could not write the PDF".into()) }, 0)
+                        }));
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                Msg::Print => {
+                    let _ = webview.print();
+                    // Nothing reports the end; the page has to keep its print look until it is drawn.
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(2));
+                        app.send(Msg::Js("app.exported(null)".into()));
+                    });
+                }
                 Msg::PickFolder => {
                     if let Some(p) = rfd::FileDialog::new().set_title("Open a vault or folder").pick_folder() {
                         app.open(&p, true);

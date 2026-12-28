@@ -12,6 +12,7 @@ name = "ui"
 required-features = ["ui-test"]
 
 [dependencies]
+base64 = "0.23.1"
 getrandom = "0.4.4"
 ignore = "0.4.35"
 imagesize = "0.15.0"
@@ -34,6 +35,10 @@ yaml-rust2 = "0.13.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = "0.22.3"
+objc2 = "0.6.4"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSString", "NSURL"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"] }
 
 [profile.release]
 lto = "thin"

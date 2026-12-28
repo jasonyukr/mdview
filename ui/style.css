@@ -144,7 +144,29 @@ pre:hover>.mv-copy,.mv-copy:focus-visible{opacity:1}.mv-copy:hover{color:var(--i
 .collapse-indicator{position:absolute;display:inline-flex;align-items:center;justify-content:center;height:1lh;width:20px;margin-inline-start:-20px;color:var(--collapse-icon-color);opacity:0;cursor:default;-webkit-user-select:none}.collapse-indicator .svg-icon{width:10px;height:10px}
 .list-collapse-indicator{margin-inline-start:-2.6em;width:1.2em}
 :is(h1,h2,h3,h4,h5,h6,li):hover>.collapse-indicator,.is-collapsed>.collapse-indicator{opacity:1}.is-collapsed>.collapse-indicator{color:var(--collapse-icon-color-collapsed)}.is-collapsed>.collapse-indicator .svg-icon{transform:rotate(-90deg)}.rtl .is-collapsed>.collapse-indicator .svg-icon{transform:rotate(90deg)}
-.markdown-preview-view:not(.allow-fold-lists) .list-collapse-indicator,.markdown-preview-view:not(.allow-fold-headings) .heading-collapse-indicator,li.is-collapsed>:is(ul,ol),.mv-folded{display:none!important}
+.markdown-preview-view:not(.allow-fold-lists) .list-collapse-indicator,.markdown-preview-view:not(.allow-fold-headings) .heading-collapse-indicator{display:none!important}
+@media screen{li.is-collapsed>:is(ul,ol),.mv-folded{display:none!important}}
 .mv-other{color:var(--faint)}
 #cover{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:24px;text-align:center;font-size:17px;font-weight:600;color:var(--ink);background:color-mix(in srgb,var(--bg) 86%,transparent);box-shadow:inset 0 0 0 3px var(--accent)}
 #cover.brief{inset:auto 0 32px;margin:auto;width:max-content;max-width:80%;padding:10px 18px;font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:9px;box-shadow:0 6px 20px #0003}
+#ask{position:fixed;inset:0;z-index:35;background:#0005}
+#ask .mv-box{width:min(380px,90vw);margin-top:18vh;padding:20px;border-radius:14px;outline:0}
+#ask h2{margin:0;font-size:16px;font-weight:650}#ask p{margin:2px 0 0;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mv-opts{margin:16px 0 20px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}
+.mv-opts label{display:flex;align-items:center;gap:16px;padding:10px 14px}.mv-opts label+label:not([hidden]){border-top:1px solid var(--line)}.mv-opts label[hidden]+label{border-top:0!important}
+.mv-opts span{flex:1;font-weight:500}.mv-opts small{display:block;font-size:11.5px;font-weight:400;color:var(--soft)}
+.mv-opts input{-webkit-appearance:none;appearance:none;flex:none;position:relative;width:36px;height:21px;margin:0;border-radius:11px;background:color-mix(in srgb,var(--ink) 24%,transparent);transition:background .15s}
+.mv-opts input::before{content:"";position:absolute;left:2px;top:2px;width:17px;height:17px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0004;transition:transform .15s}
+.mv-opts input:checked{background:var(--accent)}.mv-opts input:checked::before{transform:translateX(15px)}.mv-opts input:focus-visible{outline-offset:2px}
+.mv-acts{display:flex;justify-content:flex-end;gap:8px}.mv-acts button{height:30px;padding:0 16px;border-radius:8px;background:var(--hover);font-weight:500}.mv-acts button:hover{filter:brightness(1.08)}
+.mv-acts button:last-child{background:var(--accent);color:var(--bg);font-weight:600}.mv-acts button:focus-visible{outline-offset:2px}
+/* On paper there is only the note, all of it, on white. */
+@media print{
+#side,#aside,#top,#tabs,#findbar,#palette,#peek,#menu,#zoom,#ask,#cover,.mv-copy,.collapse-indicator,.mv-props:not([open]),#doc audio{display:none!important}
+#doc .markdown-preview-sizer>:first-child,#doc .markdown-preview-sizer>:first-child>:first-child{margin-top:0!important}
+html,body,main,#scroll{display:block!important;height:auto!important;overflow:visible!important;contain:none!important;background:#fff!important}
+#doc{padding:0!important;margin:0!important;max-width:none!important;background:none!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#doc pre code,.ck{white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible;width:auto;content-visibility:visible}.mv-tw,.el-table,.mv-math{overflow:visible!important}
+#doc :is(h1,h2,h3,h4,h5,h6,.callout-title){break-after:avoid}#doc :is(img,svg,tr,.mermaid,.mv-math){break-inside:avoid}#doc img{max-height:92vh;object-fit:contain}
+::highlight(find),::highlight(cur){background-color:transparent;color:inherit}
+}

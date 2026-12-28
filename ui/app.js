@@ -14,7 +14,7 @@ const spaces = new Map();
 let tabs = [], tab = null; // tab: {space, hist: [{path, anchor, y}], at, side}
 let vaults = [], cur = null, seq = 0, toc = [], loading = Promise.resolve();
 const api = (name, args = '') => `/api/${name}?v=${tab.space.id}${args}`;
-let ui = {theme: null, fs: null, side: true, aside: true, props: false, last: {}, open: {}};
+let ui = {theme: null, fs: null, side: true, aside: true, props: false, outline: true, snippets: {html: true, pdf: false}, last: {}, open: {}};
 
 let ob = {}; // appearance chosen in Obsidian
 // A single file opened from outside a vault starts without the sidebar; showing it there is not saved.
@@ -31,7 +31,8 @@ const reading = () => {
     v.foldHeading && 'allow-fold-headings', v.foldIndent && 'allow-fold-lists'].filter(Boolean);
 };
 const obBase = () => ({obsidian: 'dark', moonstone: 'light'})[ob.theme] || (dark.matches ? 'dark' : 'light');
-const base = () => ui.theme || obBase();
+let exporting = null; // {light, y, open} while a note is being exported
+const base = () => exporting?.light ? 'light' : ui.theme || obBase();
 // Snippets come after the app's own styles; one element each, so a broken file cannot spoil the next.
 function restyle(o) {
   ob = o || {}; look();
@@ -274,7 +275,8 @@ async function diagram(pre) {
 }
 /** Diagrams have their colours built in, so a switch between light and dark draws them again. */
 const recolour = () => { if (cur && doc.querySelector('.mermaid')) show(cur.path, {keep: true}); };
-async function paint(pre) {
+const paint = pre => pre._paint ||= draw(pre);
+async function draw(pre) {
   if (pre.dataset.l?.toLowerCase() === 'mermaid') return diagram(pre);
   const html = await (await fetch(`/api/code?doc=${pre._doc}&i=${pre.dataset.c}`)).text();
   if (html && pre.isConnected) { pre.firstChild.innerHTML = html; if (!$('findbar').hidden) find(false); }
@@ -649,7 +651,7 @@ $('vault').onclick = e => {
 };
 document.addEventListener('click', () => { $('menu').hidden = true; });
 
-// ---------- messages
+// ---------- export
 let coverT;
 /** A message over the window: until it is replaced, or for `ms`. */
 function cover(text, ms) {
@@ -657,6 +659,121 @@ function cover(text, ms) {
   $('cover').classList.toggle('brief', !!ms);
   if (ms) coverT = setTimeout(cover, ms);
 }
+/** The style elements of the CSS snippets, without the community theme that may come before them. */
+const snippetStyles = () => [...document.querySelectorAll('style.snippet')].slice(ob.themed ? 1 : 0);
+let asking = null; // "pdf" or "html" while the question is on screen
+/** Asks what the file should contain, if there is a choice. The answers are kept for the next time. */
+function ask(kind) {
+  const n = snippetStyles().length, outline = kind === 'html' && toc.length > 0;
+  if (!n && !outline) return ipc('export', kind, title(cur.path));
+  asking = kind;
+  $('ask-title').textContent = 'Export to ' + kind.toUpperCase(); $('ask-note').textContent = title(cur.path);
+  $('ask-count').textContent = n === 1 ? 'Use the one enabled in Obsidian' : `Use the ${n} enabled in Obsidian`;
+  $('outline').closest('label').hidden = !outline; $('outline').checked = ui.outline;
+  $('snippets').closest('label').hidden = !n; $('snippets').checked = ui.snippets[kind];
+  $('ask').hidden = false; $('ask').firstChild.focus();
+}
+function answer(yes) {
+  const kind = asking; asking = null; $('ask').hidden = true; sc.focus();
+  if (!yes || !cur) return;
+  if (!$('outline').closest('label').hidden) ui.outline = $('outline').checked;
+  if (!$('snippets').closest('label').hidden) ui.snippets = {...ui.snippets, [kind]: $('snippets').checked};
+  save(); ipc('export', kind, title(cur.path));
+}
+$('ask').onclick = e => { const b = e.target.closest('[data-ask]'); if (b) answer(+b.dataset.ask); else if (e.target === $('ask')) answer(0); };
+document.addEventListener('keydown', e => {
+  if (!asking || e.isComposing) return;
+  if (e.key === 'Escape' || (e.key === 'Enter' && !e.target.closest?.('[data-ask]'))) { e.preventDefault(); e.stopPropagation(); answer(e.key === 'Enter'); }
+}, true);
+/** Snippets are often made for a dark screen. Keeps their text readable on white paper; returns each changed element with its old inline style. */
+function forPaper() {
+  const old = [], set = (e, o) => { old.push([e, e.getAttribute('style')]); for (const k in o) e.style.setProperty(k, o[k], 'important'); };
+  const rgb = c => (c.match(/[\d.]+/g) || []).map(Number), clear = c => rgb(c)[3] === 0;
+  // The text colour itself, when it is too pale; colours chosen for single elements stay.
+  const lum = c => { const [r, g, b] = rgb(c).map(x => (x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+  if (1.05 / (lum(getComputedStyle(doc).color) + .05) < 4.5) set(doc, {color: '#1c2427'});
+  // WebKit prints a background clipped to the text as a solid bar.
+  for (const e of doc.querySelectorAll('*')) {
+    const s = getComputedStyle(e);
+    if (s.webkitBackgroundClip === 'text') set(e, {background: 'none', '-webkit-text-fill-color': clear(s.color) ? '#1c2427' : 'currentcolor'});
+  }
+  return old;
+}
+// Setting the attribute first keeps WebKit from leaving an empty one behind.
+const undo = old => { for (const [e, s] of old.reverse()) { e.setAttribute('style', s || ''); if (s == null) e.removeAttribute('style'); } };
+/** Waits for all that is otherwise only loaded or drawn when it comes into view. */
+async function everything() {
+  await loading;
+  const pics = [...doc.querySelectorAll('img')].map(i => { i.loading = 'eager'; return i; }).filter(i => !i.complete);
+  const pres = [...doc.querySelectorAll('pre[data-c]')].map(p => { seen.unobserve(p); return paint(p); });
+  const come = pics.map(i => new Promise(r => { i.addEventListener('load', r); i.addEventListener('error', r); }));
+  await Promise.race([Promise.all([...pres, ...come]), later(20000)]);
+}
+const later = ms => new Promise(r => setTimeout(r, ms));
+/** The CSS with each picture from the web handed to `embed`, and without anything else from outside. The app itself never loads fonts or style sheets from the web either. */
+const ownCss = (s, embed) => s.replace(/@import\s*(?:url\((?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*')[^;]*;?/gi, '')
+  .replace(/@font-face\s*\{[^}]*\}/gi, f => /url\(\s*["']?(?!["']?data:)/i.test(f) ? '' : f)
+  .replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]*))\s*\)/gi, (m, a, b, c) => {
+    const u = a ?? b ?? c;
+    return !u || u[0] === '#' || /^data:/i.test(u) ? m : `url("${/^(https?:)?\/\//i.test(u) ? embed(u.replace(/^\/\//, 'https://')) : 'data:,'}")`;
+  }).replace(/<\/style/gi, '<\\/style');
+/** Where a link leads outside the app: a place in the note or the web. Other notes and files are not part of an export. */
+function outward(a) {
+  const {n, a: at, ext} = a.dataset, href = ext || a.getAttribute('href') || '';
+  return at && (!n || n === cur.path) ? '#' + E(at) : !n && /^(https?|mailto|obsidian):/i.test(href) ? href : null;
+}
+/** The note as a page of its own. Each file it needs is a placeholder `<token>:<number>;` for the app to fill in from `urls`. */
+function standalone() {
+  const token = 'mdview' + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), urls = [];
+  const embed = raw => {
+    if (/^data:/i.test(raw)) return raw;
+    let u; try { u = new URL(raw, location.href); } catch { return 'data:,'; }
+    const hash = u.hash; u.hash = '';
+    if (!/^(https?|mdview):$/.test(u.protocol)) return 'data:,';
+    if (!urls.includes(u.href)) urls.push(u.href);
+    return `${token}:${urls.indexOf(u.href)};${hash}`;
+  };
+  // Nothing loads or runs in a document made this way.
+  const d = document.implementation.createHTMLDocument(title(cur.path)), page = d.documentElement;
+  const meta = o => { const m = d.createElement('meta'); for (const k in o) m.setAttribute(k, o[k]); d.head.append(m); };
+  const style = s => { const e = d.createElement('style'); e.textContent = s; d.head.append(e); };
+  meta({charset: 'utf-8'}); d.head.prepend(d.head.lastChild);
+  meta({name: 'viewport', content: 'width=device-width,initial-scale=1'});
+  meta({'http-equiv': 'Content-Security-Policy', content: "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; frame-src data:; base-uri 'none'; form-action 'none'"});
+  for (const s of document.head.querySelectorAll('style')) if (!s.id && !s.disabled) style(ownCss(s.textContent, embed));
+  style('html,body{height:auto}body{display:block;overflow:visible;-webkit-user-select:text;user-select:text;cursor:auto}#doc{padding-bottom:4em}#doc img{cursor:auto}.ck{content-visibility:visible}.callout-fold{transition:none}details.callout:not([open])>.callout-title>.callout-fold{transform:rotate(-90deg)}');
+  page.className = root.className; page.style.cssText = root.style.cssText;
+  d.body.className = document.body.className; d.body.classList.remove('noside', 'noaside', 'tabbed');
+  const note = d.importNode(doc, true); d.body.append(note);
+
+  note.querySelectorAll('script,link,meta,base,.mv-copy,.collapse-indicator').forEach(e => e.remove());
+  note.querySelectorAll('.is-collapsed,.mv-folded').forEach(e => e.classList.remove('is-collapsed', 'mv-folded'));
+  for (const s of note.querySelectorAll('style')) s.textContent = ownCss(s.textContent, embed);
+  for (const e of note.querySelectorAll('*')) {
+    const link = e.localName === 'a';
+    if (link) {
+      const to = outward(e);
+      if (to) e.setAttribute('href', to); else { e.removeAttribute('href'); e.removeAttribute('title'); }
+    }
+    for (const {name, value} of [...e.attributes]) {
+      if (/^on/i.test(name) || /^(srcset|loading|background|data-(n|a|f|ext|c|l|iconed))$/i.test(name)) e.removeAttribute(name);
+      else if (name === 'src' || name === 'poster' || (!link && /^(xlink:)?href$/.test(name) && value[0] !== '#')) e.setAttribute(name, embed(value));
+      else if (name === 'style' && /url\(/i.test(value)) e.setAttribute(name, ownCss(value, embed));
+    }
+  }
+  if (ui.outline && toc.length) {
+    const make = (t, id, parent) => { const e = d.createElement(t); if (id) e.id = id; parent.append(e); return e; };
+    const list = make('nav', 'toc', make('aside', 'aside', d.body)), cap = make('div', '', list), min = Math.min(...toc.map(h => h.level));
+    cap.className = 'mv-cap'; cap.textContent = 'Outline';
+    for (const h of toc) {
+      const a = make('a', '', list); a.className = 'mv-row'; a.textContent = a.title = nfc(h.text);
+      a.setAttribute('href', '#' + E(h.id)); a.style.setProperty('--d', h.level - min);
+    }
+    style('@media screen{body{display:flex;align-items:flex-start}#doc{flex:1;min-width:0}#aside{position:sticky;top:0;height:100vh;padding-top:14px}#aside a{text-decoration:none;cursor:pointer}}');
+  }
+  return {html: '<!doctype html>\n' + page.outerHTML, urls, token};
+}
+
 // ---------- commands
 function cmd(c) {
   if (!tab && !['pick', 'quit', 'closetab', 'theme', 'bigger', 'smaller', 'actual', 'aside', 'side'].includes(c)) return;
@@ -676,6 +793,9 @@ function cmd(c) {
     case 'theme': ui.theme = root.classList.contains('dark') ? 'light' : 'dark'; if (ui.theme === obBase()) ui.theme = null; look(); recolour(); save(); break;
     case 'bigger': case 'smaller': ui.fs = Math.min(26, Math.max(11, size() + (c === 'bigger' ? 1 : -1))); look(); save(); break;
     case 'actual': ui.fs = null; look(); save(); break;
+    case 'pdf': case 'html':
+      if (cur && !exporting && !doc.classList.contains('mv-file')) ask(c);
+      break;
     case 'obsidian': case 'reveal': if (cur) ipc(c, cur.path); break;
   }
 }
@@ -696,9 +816,9 @@ document.addEventListener('keydown', e => {
 });
 // macOS handles these through its menu bar.
 if (!root.classList.contains('mac')) {
-  const keys = {KeyO: 'quick', KeyE: 'obsidian', KeyF: 'find', BracketLeft: 'back', BracketRight: 'forward', Backslash: 'side', Equal: 'bigger', Minus: 'smaller', Digit0: 'actual', KeyQ: 'quit', KeyW: 'closetab', KeyT: 'newtab', PageDown: 'nexttab', PageUp: 'prevtab'};
+  const keys = {KeyO: 'quick', KeyE: 'obsidian', KeyF: 'find', BracketLeft: 'back', BracketRight: 'forward', Backslash: 'side', Equal: 'bigger', Minus: 'smaller', Digit0: 'actual', KeyQ: 'quit', KeyW: 'closetab', KeyT: 'newtab', KeyP: 'html', PageDown: 'nexttab', PageUp: 'prevtab'};
   for (let n = 1; n <= 9; n++) keys['Digit' + n] = 'tab' + n;
-  const shifted = {KeyO: 'pick', KeyR: 'reveal', KeyF: 'search', Backslash: 'aside', KeyD: 'theme', Equal: 'bigger'};
+  const shifted = {KeyO: 'pick', KeyR: 'reveal', KeyF: 'search', Backslash: 'aside', KeyD: 'theme', KeyP: 'pdf', Equal: 'bigger'};
   document.addEventListener('keydown', e => {
     const c = e.altKey && !e.ctrlKey ? {ArrowLeft: 'back', ArrowRight: 'forward'}[e.code] : e.ctrlKey && !e.altKey && (e.shiftKey ? shifted : keys)[e.code];
     if (c) { e.preventDefault(); cmd(c); }
@@ -717,10 +837,45 @@ window.app = {
   cmd,
   /** What is being dragged over the window, or was left over after a drop. */
   dragging(d) {
+    if (exporting) return;
     if (!d) return cover();
     const names = l => l.length === 1 ? `“${nfc(l[0])}”` : l.length + ' items';
     if (d.dropped || !d.open.length) return cover('mdview cannot open ' + names(d.refuse), d.dropped ? 3000 : 0);
     cover('Drop to open ' + names(d.open));
+  },
+  /** The place to save to is known: get the note ready and hand it over. */
+  async export(kind) {
+    if (!cur || exporting) return;
+    exporting = {y: sc.scrollTop, open: [], links: [], old: [], off: []}; cover('Exporting…');
+    try {
+      if (!ui.snippets[kind]) {
+        for (const s of exporting.off = snippetStyles()) s.disabled = true;
+        await drawIcons(true);
+      }
+      if (kind === 'html') { await everything(); return ipc('html', '', standalone()); }
+      // Paper is white. Diagrams have their colours built in.
+      if (base() === 'dark') { exporting.light = true; look(); if (doc.querySelector('.mermaid')) await show(cur.path, {keep: true}); }
+      await everything();
+      // Nothing can be unfolded on paper.
+      for (const c of doc.querySelectorAll('details.callout:not([open])')) { c.open = true; exporting.open.push(c); }
+      for (const a of doc.querySelectorAll('a[href],a[data-a]')) {
+        // WebKit would write a link within the note as an address of this app.
+        const to = outward(a)?.replace(/^#.*/, ''); exporting.links.push([a, a.getAttribute('href')]);
+        if (to) a.setAttribute('href', to); else a.removeAttribute('href');
+      }
+      exporting.old = forPaper();
+      await later(100); ipc('print');
+    } catch (e) { report(e.stack || e); app.exported('The note could not be exported'); }
+  },
+  exported(problem) {
+    const x = exporting; exporting = null; cover(problem, problem ? 5000 : 0);
+    if (!x) return;
+    for (const c of x.open) c.open = false;
+    undo(x.old);
+    if (x.off.length) { for (const s of x.off) s.disabled = false; drawIcons(true); }
+    for (const [a, to] of x.links) if (to == null) a.removeAttribute('href'); else a.setAttribute('href', to);
+    if (x.light) { look(); recolour(); }
+    sc.scrollTop = x.y;
   },
   async restyle() {
     // A loose note borrows another vault's look, so every open space may be affected.
