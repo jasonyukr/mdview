@@ -531,7 +531,7 @@ impl App {
         let mut r = reply("text/html; charset=utf-8", html);
         let csp = format!(
             "default-src 'none'; script-src 'nonce-{}'; style-src 'unsafe-inline'; connect-src {ORIGIN}; \
-             img-src {ORIGIN} https: http: data:; media-src {ORIGIN} https:; frame-src {ORIGIN}; font-src data:; base-uri 'none'; form-action 'none'",
+             img-src {ORIGIN} https: http: data:; media-src {ORIGIN} blob: https:; frame-src {ORIGIN}; font-src data:; base-uri 'none'; form-action 'none'",
             self.nonce
         );
         r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());

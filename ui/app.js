@@ -175,6 +175,7 @@ async function show(path, {anchor, y = 0, keep} = {}) {
 }
 /** Everything around the content: title, tab, outline, backlinks, sidebar. */
 function frame(keep) {
+  dropBlobs();
   const p = cur.path;
   $('crumb').replaceChildren(folder(p) ? folder(p).replaceAll('/', ' / ') + ' / ' : '', el('b', '', title(p)));
   ipc('title', title(p)); save(); drawTabs();
@@ -190,6 +191,31 @@ function view(path, keep) {
   doc.className = 'mv-file mv-' + kind; doc.replaceChildren(e);
   $('words').textContent = ''; closeFind(); sc.scrollTop = 0; frame(keep);
 }
+// The media player of WebKitGTK cannot read this app's own addresses. A file that fails for that
+// reason is handed to it as a blob, once it is near the screen.
+const blobs = new Map(), BIG = 500e6; // element -> address of its blob
+const nearby = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { nearby.unobserve(e.target); toBlob(e.target).catch(report); } }, {rootMargin: '400px'});
+document.addEventListener('error', e => {
+  const m = e.target.closest?.('video,audio'); if (!m || m.dataset.media != null) return;
+  const from = m.getAttribute('src') || m.querySelector('source')?.getAttribute('src'); if (!from) return;
+  const u = new URL(from, location.href); if (u.origin !== location.origin && u.protocol !== location.protocol) return;
+  m.dataset.media = m.getAttribute('src') || ''; m.dataset.from = u.href; nearby.observe(m);
+}, true);
+async function toBlob(m) {
+  const parts = []; let at = 0, all = 1, type = '';
+  while (at < all) {
+    const r = await fetch(m.dataset.from, {headers: {Range: `bytes=${at}-`}}); if (!r.ok || !m.isConnected) return;
+    const b = await r.blob(); type = r.headers.get('Content-Type') || ''; all = +(r.headers.get('Content-Range') || '').split('/')[1] || b.size;
+    if (all > BIG) {
+      const o = el('button', 'mv-big', 'Too large to play here. Open in another app'), path = decodeURIComponent(new URL(m.dataset.from).pathname.replace(/^\/file\/\d+\//, ''));
+      o.onclick = () => ipc('file', path); return m.replaceWith(o);
+    }
+    if (!b.size) return; parts.push(b); at += b.size;
+  }
+  if (!m.isConnected) return;
+  const url = URL.createObjectURL(new Blob(parts, {type})); blobs.set(m, url); m.src = url;
+}
+const dropBlobs = () => { for (const [m, url] of blobs) if (!m.isConnected) { URL.revokeObjectURL(url); blobs.delete(m); } };
 // Images of unknown size grow after a saved position is set. The browser would move the page along
 // with them, although the position was measured with the images in place. So scroll anchoring
 // stays off until those above the position have loaded.
@@ -673,7 +699,15 @@ q.onkeydown = e => {
 // ---------- find in note
 let ranges = [], fi = 0;
 // Older WebKitGTK lacks the highlight API; the current match is selected instead.
-const canPaint = !!(window.Highlight && CSS.highlights), unpaint = () => { if (canPaint) CSS.highlights.clear(); };
+const canPaint = !!(window.Highlight && CSS.highlights), unpaint = () => { if (canPaint) CSS.highlights.clear(); for (const e of doc.querySelectorAll('.mv-plain')) e.classList.remove('mv-plain'); };
+/** Shows text that is drawn by its background as plain text while it has a match, which would hide it. */
+function plain() {
+  const known = new Set(), clipped = [];
+  for (const r of ranges) for (let e = r.startContainer.parentElement; e && e !== doc && !known.has(e); e = e.parentElement) {
+    known.add(e); if (getComputedStyle(e).webkitBackgroundClip === 'text') clipped.push(e);
+  }
+  for (const e of clipped) e.classList.add('mv-plain');
+}
 function find(scroll) {
   const s = nfc($('f').value).toLowerCase(); ranges = [];
   unpaint();
@@ -702,7 +736,7 @@ function find(scroll) {
     flush();
   }
   if (fi >= ranges.length || scroll) fi = 0;
-  if (ranges.length && canPaint) CSS.highlights.set('find', new Highlight(...ranges));
+  if (ranges.length && canPaint) { plain(); CSS.highlights.set('find', new Highlight(...ranges)); }
   focusHit(scroll);
 }
 function focusHit(scroll) {
@@ -872,8 +906,13 @@ function standalone() {
 
   note.querySelectorAll('script,link,meta,base,.mv-copy,.collapse-indicator').forEach(e => e.remove());
   note.querySelectorAll('.is-collapsed,.mv-folded').forEach(e => e.classList.remove('is-collapsed', 'mv-folded'));
+  note.querySelectorAll('.mv-plain').forEach(e => e.classList.remove('mv-plain'));
   note.querySelectorAll('.mv-far').forEach(e => e.classList.remove('mv-far'));
   for (const s of note.querySelectorAll('style')) s.textContent = ownCss(s.textContent, embed);
+  for (const m of note.querySelectorAll('[data-media]')) {
+    if (m.dataset.media) m.setAttribute('src', m.dataset.media); else m.removeAttribute('src');
+    m.removeAttribute('data-media'); m.removeAttribute('data-from');
+  }
   for (const e of note.querySelectorAll('*')) {
     const link = e.localName === 'a';
     if (link) {

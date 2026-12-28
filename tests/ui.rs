@@ -53,6 +53,10 @@ fn sample() -> Tmp {
     t.write("v/Diagram.md", "```mermaid\ngraph TD\n  A[Start] --> B{Choice}\n```\n\n```mermaid\ngrph TD\n```\n\n<svg id=\"drawn\" width=\"200\" height=\"50\"></svg>\n");
     t.write("v/pic.svg", PIC);
     t.write("v/doc.docx", "x");
+    // Half a second of silence.
+    let mut wav = b"RIFF\xc4\x0f\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\xa0\x0f\0\0".to_vec();
+    wav.resize(wav.len() + 4000, 0x80);
+    std::fs::write(t.path("v/tone.wav"), wav).unwrap();
     t.write("v/sub/Deep.md", &format!("# Deep\n{}\n## Far\na needle here\n{}", "text\n\n".repeat(40), "text\n\n".repeat(40)));
     t.write("w/.obsidian/app.json", "{}");
     t.write("w/Beta.md", "# Beta\nother vault\n");

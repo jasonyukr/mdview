@@ -39,6 +39,8 @@ test(async () => {
   outside('snippet'); await until('snippet applies live', () => getComputedStyle(doc.querySelector('p')).textTransform === 'uppercase');
   outside('remove Two'); await until('deleted note', () => !cur && doc.innerText.includes('moved or deleted'));
   await go('pic.svg'); await until('attachment opens in the app', () => cur.path === 'pic.svg' && doc.querySelector('img').naturalWidth === 120 && $('back-links').innerText.includes('One'));
+  await go('tone.wav'); await until('sound plays from the vault', () => doc.querySelector('audio').readyState > 0 && Math.abs(doc.querySelector('audio').duration - .5) < .1);
+  await until('an export would still find the sound', () => { const a = doc.querySelector('audio'); return !a.src.startsWith('blob:') || a.dataset.media.includes('tone.wav'); });
   await go('One.md'); await until('and back to a note', () => shows('One.md') && !doc.classList.contains('mv-file'));
   for (const c of ['theme', 'theme', 'aside', 'aside', 'bigger', 'actual']) cmd(c);
   await until('commands leave no trace', () => ui.fs === null && ui.aside);
