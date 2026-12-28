@@ -52,7 +52,10 @@ test(async () => {
   const bg = () => getComputedStyle(document.body).backgroundColor, side = () => getComputedStyle($('side')).backgroundColor;
   looks({cssTheme: '', theme: 'obsidian', accentColor: '#8176d5'});
   await until('default theme, dark', () => bg() === 'rgb(28, 28, 28)' && side() === 'rgb(40, 40, 40)' && css('p', 'color') === 'rgb(218, 218, 218)');
-  ui.look = false; ui.theme = 'dark'; restyle(tab.space.look); await until('own colours without the look', () => bg() === 'rgb(23, 27, 29)');
+  const cell = document.createElement('table'); cell.innerHTML = '<tr><td>x</td></tr>'; doc.append(cell);
+  const sides = () => ['Top', 'Right', 'Bottom', 'Left'].map(k => getComputedStyle(cell.querySelector('td'))[`border${k}Style`]).join(' ');
+  await until('lines around table cells', () => sides() === 'solid solid solid solid');
+  ui.look = false; ui.theme = 'dark'; restyle(tab.space.look); await until('own colours without the look', () => bg() === 'rgb(23, 27, 29)' && sides() === 'none none solid none'); cell.remove();
   ui.look = true; ui.theme = null; restyle(tab.space.look); await until('and back', () => bg() === 'rgb(28, 28, 28)');
   // A theme need not set every colour: the rest is Obsidian's, not the app's. Snippets may still colour the text.
   outside('themes/T/theme.css body{--text-normal:#fff}'); outside('snippets/c.css body.theme-dark{color:#c3c8c6}');

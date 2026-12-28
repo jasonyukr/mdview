@@ -224,6 +224,42 @@ fn inline_footnotes(src: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Ends tables at the first line without a `|`, as Obsidian does. For the parser that line is one more row.
+fn end_tables(src: &str) -> Cow<'_, str> {
+    let is_delimiter = |l: &str| l.contains('|') && l.contains('-') && l.bytes().all(|b| b"|-: \t\r>".contains(&b));
+    let mut src = Cow::Borrowed(src);
+    // Text cut off from one table may turn out to hold another, hence the loop.
+    while src.lines().any(is_delimiter) {
+        let mut cuts: Vec<usize> = vec![];
+        let mut found = false; // in the current table
+        for (e, r) in Parser::new_ext(&src, options()).into_offset_iter() {
+            match e {
+                Event::Start(Tag::Table(_)) => found = false,
+                Event::Start(Tag::TableRow) if !found && !src[r.clone()].contains('|') => {
+                    found = true;
+                    cuts.push(r.start);
+                }
+                _ => {}
+            }
+        }
+        if cuts.is_empty() {
+            break;
+        }
+        let (mut out, mut last) = (String::with_capacity(src.len() + cuts.len() * 4), 0);
+        for c in cuts {
+            let line = src[..c].rfind('\n').map_or(0, |i| i + 1);
+            out.push_str(&src[last..line]);
+            // The empty line stays inside the quotes around the table.
+            out.extend(src[line..c].chars().filter(|&c| c == '>'));
+            out.push('\n');
+            last = line;
+        }
+        out.push_str(&src[last..]);
+        src = Cow::Owned(out);
+    }
+    src
+}
+
 /// Where `mark` occurs outside code. With `paired`, code between two marks does not count as code.
 fn outside_code(src: &str, mark: &str, paired: bool) -> Vec<usize> {
     let mut marks = vec![];
@@ -391,6 +427,7 @@ impl Renderer<'_> {
     }
 
     fn markdown(&mut self, src: &str, note: &str) {
+        let src = &*end_tables(src);
         let src = &*inline_footnotes(src);
         let mut events = TextMergeWithOffset::new(Parser::new_ext(src, options()).into_offset_iter().flat_map(|(e, r)| keep_escapes(src, e, r))).map(|(e, _)| e).peekable();
         let mut depth = 0usize; // block nesting

@@ -187,6 +187,16 @@ fn obsidian_page_structure() {
     has("<div class=\"z\">\n\ntext\n\n</div>", "<div class=\"z\">\n<div class=el-p><p>text</p></div></div>");
 }
 #[test]
+fn a_line_without_a_pipe_ends_a_table() {
+    has("|a|\n|-|\n|b|\ntext `c`\nmore", "<td>b</td></tr></tbody></table></div><div class=el-p><p>text <code>c</code>");
+    has("|a|\n|-|\ntext", "</table></div><div class=el-p><p>text</p>");
+    has("> |a|\n> |-|\n> |b|\n> text", "</table></div><p>text</p></blockquote>");
+    has("- |a|\n  |-|\n  |b|\n  text", "</table></div><p>text</p></li>");
+    has("a|b\n-|-\nc|d\n\nx", "<td>c</td><td>d</td></tr></tbody></table></div><div class=el-p><p>x</p>");
+    has("|a|\n|-|\n|b|\nx\n\n|c|\n|-|\n|d|\ny", "<td>d</td></tr></tbody></table></div><div class=el-p><p>y</p>");
+    has("```\n|a|\n|-|\ntext\n```", "|a|\n|-|\ntext\n");
+}
+#[test]
 fn wrappers_stay_balanced() {
     let src = "# h\n\np\n\n> q\n> > [!tip]- n\n> > x\n\n> [!a]\n\n- a\n  1. b\n\n     |t|\n     |-|\n     |u|\n\n|a|\n|-|\n|b|\n\n![[b]]\n\n---\n\nx[^1]\n\n[^1]: n\n\n    more\n";
     let h = html(src);
