@@ -67,13 +67,17 @@ mod os {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
         use std::os::unix::net::{UnixListener, UnixStream};
         let at = state.with_extension("sock");
+        let _ = std::fs::create_dir_all(at.parent().unwrap_or(&at));
+        // Several notes opened at once start several apps, which would all find nobody listening.
+        // The lock lets them look one at a time; it ends with this function.
+        let lock = std::fs::File::create(state.with_extension("lock"));
+        let _ = lock.as_ref().map(|l| l.lock());
         if let Ok(mut s) = UnixStream::connect(&at) {
             let path = path.and_then(|p| p.canonicalize().ok()).unwrap_or_default();
             return s.write_all(path.as_os_str().as_bytes()).is_err();
         }
         // Nobody listens any more, so what is left there is from an app that has ended.
         let _ = std::fs::remove_file(&at);
-        let _ = std::fs::create_dir_all(at.parent().unwrap_or(&at));
         if let Ok(l) = UnixListener::bind(&at) {
             std::thread::spawn(move || {
                 for mut s in l.incoming().flatten() {
@@ -143,3 +147,27 @@ mod test {
 }
 #[cfg(feature = "ui-test")]
 pub use test::*;
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    #[test]
+    fn only_one_is_first() {
+        let dir = std::env::temp_dir().join(format!("mdview-first-{}", std::process::id()));
+        for round in 0..50 {
+            let (state, gate) = (dir.join(format!("{round}/state.json")), std::sync::Barrier::new(8));
+            let firsts = std::thread::scope(|s| {
+                let all: Vec<_> = (0..8)
+                    .map(|_| {
+                        s.spawn(|| {
+                            gate.wait();
+                            super::first(&state, None, |_| ())
+                        })
+                    })
+                    .collect();
+                all.into_iter().map(|t| t.join().unwrap()).filter(|f| *f).count()
+            });
+            assert_eq!(firsts, 1, "round {round}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
