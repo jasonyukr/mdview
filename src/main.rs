@@ -993,8 +993,14 @@ fn main() {
     let webview = builder.build(&window).expect("create web view");
     #[cfg(not(target_os = "macos"))]
     let webview = {
+        use gtk::prelude::ObjectExt;
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
+        // WebKitGTK smooths text by subpixels only on some of its layers, and there it comes out
+        // heavy and with coloured edges. Plain smoothing looks the same everywhere, as on macOS.
+        if let Some(s) = gtk::Settings::default() {
+            s.set_property("gtk-xft-rgba", "none");
+        }
         // Works on both X11 and Wayland, unlike embedding by window handle.
         builder.build_gtk(window.default_vbox().expect("window container")).expect("create web view")
     };
