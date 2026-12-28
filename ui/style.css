@@ -77,7 +77,7 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 #findbar input{width:200px;height:28px;border:0;background:none;padding:0 8px;outline:0}#fn{color:var(--faint);font-size:12px;padding:0 6px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #scroll{flex:1;overflow:auto;contain:paint}
 #aside{width:240px;flex:none;border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:auto;padding:0 8px 16px}
-#aside .mv-cap{margin:14px 8px 4px;font-size:12px;font-weight:600;color:var(--soft)}#toc .mv-cap{margin-top:0}
+#aside .mv-cap{margin:20px 8px 6px;padding-bottom:6px;border-bottom:1px solid var(--line);font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}#toc .mv-cap{margin-top:0}
 #aside .mv-row{--d:0;padding-left:calc(8px + var(--d)*12px);color:var(--soft);font-size:12.5px}#aside .mv-row.on{background:none;color:var(--accent);font-weight:600}
 #palette{position:fixed;inset:0;z-index:20;background:#0003}
 .mv-box{width:min(560px,86vw);margin:11vh auto 0;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 50px #0004;overflow:hidden}
