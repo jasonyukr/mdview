@@ -40,8 +40,8 @@ test(async () => {
   same('outline lists the headings', rows.map(a => a.textContent).join(), toc.map(h => h.text).join());
   same('outline is indented by level', rows.map(a => a.style.getPropertyValue('--d')).join(), toc.map(h => h.level - 1).join());
   same('each row leads to its heading', rows.every(a => p.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))?.matches('h1,h2,h3,h4,h5,h6')), true);
-  snippetStyles().forEach(s => s.disabled = true); same('no snippets when they are off', standalone().html.includes(mark), false);
-  snippetStyles().forEach(s => s.disabled = false); same('snippets when they are on', standalone().html.includes(mark), true);
+  ui.css = false; restyle(tab.space.look); same('no snippets when they are off', standalone().html.includes(mark), false);
+  ui.css = true; restyle(tab.space.look); same('snippets when they are on', standalone().html.includes(mark), true);
   send('html', {outline: false, snippets: false}); await until('exports without either', () => ran(1) && over() && !ui.outline && !ui.snippets.html && !ui.snippets.pdf, 30000);
   same('snippets are back on screen', look_(h, 'webkitBackgroundClip'), 'text');
   cmd('html'); await until('remembers the choice', () => asks() && !$('outline').checked && !$('snippets').checked); $('outline').checked = $('snippets').checked = true; press($('outline'), 'Enter');
@@ -63,6 +63,6 @@ test(async () => {
   cover(); await go('Blocked.md'); send('html'); await until('a failed save is reported', () => /^The note could not be saved/.test($('cover').textContent) && !exporting, 30000);
   cover(); send('pdf'); await until('a failed pdf is reported', () => /^The note could not be saved/.test($('cover').textContent) && !exporting, 30000);
   cover(); await go('pic.svg'); cmd('html'); cmd('pdf'); await wait(200); await until('no question for them', () => !asks()); await until('attachments are not exported', over);
-  outside('no snippets'); await until('snippets are gone', () => !snippetStyles().length);
+  outside('no snippets'); await until('snippets are gone', () => !tab.space.look.css.length);
   await go('Bad.md'); const m = told.length; cmd('html'); await until('no question without a choice', () => !asks() && told.length > m && !exporting, 30000);
 });

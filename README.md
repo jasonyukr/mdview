@@ -24,7 +24,7 @@ The sliders button at the top right turns Obsidian's look (theme, fonts, text si
 
 Very long notes stay smooth because only the part near the screen is drawn. Notes styled with CSS counters or columns are always drawn whole, since they need every block.
 
-⌘P exports a note to a single HTML file and ⇧⌘P to PDF. The PDF is always light, with everything unfolded. The HTML keeps the current look and contains all it shows: styles, pictures (also those from the web), audio, video and PDFs, and if you want an outline on the right. For both you can choose whether your CSS snippets apply. In both, links to other notes become plain text. On Linux, Ctrl+Shift+P opens the print dialog, which can save a PDF.
+⌘P exports a note to a single HTML file and ⇧⌘P to PDF. The PDF is always light, with everything unfolded. The HTML contains all it shows: styles, pictures (also those from the web), audio, video and PDFs, and if you want an outline on the right. For both you can choose whether Obsidian's look and your CSS snippets apply, whatever is on screen. In both, links to other notes become plain text. On Linux, Ctrl+Shift+P opens the print dialog, which can save a PDF.
 
 Search takes several words, `"exact phrases"`, `path:`, `file:`, `tag:` and `-not`. Hovering over a link previews the note or section it leads to.
 

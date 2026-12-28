@@ -174,6 +174,18 @@ fn display_options() {
     run(&t, "looks_kept", &[t.path("v/One.md")], |_| {});
 }
 
+/// An export has its own switches for the same two things.
+#[test]
+fn export_look() {
+    let t = sample();
+    std::fs::create_dir_all(t.path("out")).unwrap();
+    t.write("v/.obsidian/appearance.json", r##"{"theme":"obsidian","baseFontSize":21,"cssTheme":"T","enabledCssSnippets":["s"]}"##);
+    t.write("v/.obsidian/themes/T/theme.css", "body{--from-theme:yes}");
+    t.write("v/.obsidian/snippets/s.css", "#doc p{letter-spacing:3px}");
+    t.write("v/Diagram.md", "text\n\n```mermaid\ngraph TD\n  A --> B\n```\n");
+    run(&t, "export_look", &[t.path("v/Diagram.md")], |_| {});
+}
+
 /// A note long enough that only the blocks near the screen are drawn.
 #[test]
 fn long_notes() {

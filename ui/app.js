@@ -14,7 +14,7 @@ const spaces = new Map();
 let tabs = [], tab = null; // tab: {space, hist: [{path, anchor, y}], at, side}
 let vaults = [], cur = null, seq = 0, toc = [], loading = Promise.resolve();
 const api = (name, args = '') => `/api/${name}?v=${tab.space.id}${args}`;
-let ui = {theme: null, fs: null, side: true, aside: true, props: false, look: true, css: true, outline: true, snippets: {html: true, pdf: false}, last: {}, open: {}};
+let ui = {theme: null, fs: null, side: true, aside: true, props: false, look: true, css: true, outline: true, snippets: {html: true, pdf: false}, exportLook: {html: true, pdf: true}, last: {}, open: {}};
 
 let ob = {}; // appearance chosen in Obsidian
 // A single file opened from outside a vault starts without the sidebar; showing it there is not saved.
@@ -31,7 +31,7 @@ const reading = () => {
     v.foldHeading && 'allow-fold-headings', v.foldIndent && 'allow-fold-lists'].filter(Boolean);
 };
 const obBase = () => ({obsidian: 'dark', moonstone: 'light'})[ob.theme] || (dark.matches ? 'dark' : 'light');
-let exporting = null; // {light, y, open} while a note is being exported
+let exporting = null; // {light, use, y, open} while a note is being exported
 const base = () => exporting?.light ? 'light' : ui.theme || obBase();
 // Snippets come after the app's own styles; one element each, so a broken file cannot spoil the next.
 function restyle(o) {
@@ -42,10 +42,10 @@ function restyle(o) {
   // Which blocks may be left out depends on the styles, and so does the height of each.
   if (cur && !exporting && !settling) { whole(); grow(); }
 }
-/** What to use of Obsidian's appearance. Settings about reading, such as the line width, always apply. */
+/** What to use of Obsidian's appearance, on screen or for an export. Settings about reading, such as the line width, always apply. */
 function wanted(o) {
-  const css = o.css || [], n = o.themed ? 1 : 0, {view} = o; // the theme comes first
-  return {...(ui.look ? o : {view}), css: [...(ui.look ? css.slice(0, n) : []), ...(ui.css ? css.slice(n) : [])]};
+  const css = o.css || [], n = o.themed ? 1 : 0, {view} = o, use = exporting?.use || ui; // the theme comes first
+  return {...(use.look ? o : {view}), css: [...(use.look ? css.slice(0, n) : []), ...(use.css ? css.slice(n) : [])]};
 }
 function showLooks(on) {
   $('looks').hidden = !on; $('looks-button').ariaExpanded = on;
@@ -281,7 +281,7 @@ function whole() {
 }
 /** Starts over after something that can change the height of any block. */
 const regrow = () => { if (far) { whole(); grow(); } };
-let regrowT; const regrowSoon = () => { clearTimeout(regrowT); if (far) regrowT = setTimeout(regrow, 150); };
+let regrowT; const regrowSoon = () => { clearTimeout(regrowT); if (far) regrowT = setTimeout(() => { if (!exporting) regrow(); }, 150); };
 const groupOf = e => { if (!far) return -1; const b = e?.closest?.('.markdown-preview-sizer>*'); return b ? far.groups.findIndex(g => g.els.includes(b)) : -1; };
 /** Gets the surroundings of `e` drawn, so that it has a position to scroll to. */
 function approach(e) {
@@ -781,17 +781,17 @@ function cover(text, ms) {
   $('cover').classList.toggle('brief', !!ms);
   if (ms) coverT = setTimeout(cover, ms);
 }
-/** The style elements of the CSS snippets, without the community theme that may come before them. */
-const snippetStyles = () => [...document.querySelectorAll('style.snippet')].slice(ob.themed ? 1 : 0);
 let asking = null; // "pdf" or "html" while the question is on screen
 /** Asks what the file should contain, if there is a choice. The answers are kept for the next time. */
 function ask(kind) {
-  const n = snippetStyles().length, outline = kind === 'html' && toc.length > 0;
-  if (!n && !outline) return ipc('export', kind, title(cur.path));
+  const o = tab.space.look, n = (o.css || []).length - (o.themed ? 1 : 0), outline = kind === 'html' && toc.length > 0;
+  const styled = o.themed || ['theme', 'accentColor', 'baseFontSize', 'textFontFamily', 'monospaceFontFamily', 'interfaceFontFamily'].some(k => o[k]);
+  if (!n && !outline && !styled) return ipc('export', kind, title(cur.path));
   asking = kind;
   $('ask-title').textContent = 'Export to ' + kind.toUpperCase(); $('ask-note').textContent = title(cur.path);
   $('ask-count').textContent = n === 1 ? 'Use the one enabled in Obsidian' : `Use the ${n} enabled in Obsidian`;
   $('outline').closest('label').hidden = !outline; $('outline').checked = ui.outline;
+  $('with-look').closest('label').hidden = !styled; $('with-look').checked = ui.exportLook[kind];
   $('snippets').closest('label').hidden = !n; $('snippets').checked = ui.snippets[kind];
   $('ask').hidden = false; $('ask').firstChild.focus();
 }
@@ -800,6 +800,7 @@ function answer(yes) {
   if (!yes || !cur) return;
   if (!$('outline').closest('label').hidden) ui.outline = $('outline').checked;
   if (!$('snippets').closest('label').hidden) ui.snippets = {...ui.snippets, [kind]: $('snippets').checked};
+  if (!$('with-look').closest('label').hidden) ui.exportLook = {...ui.exportLook, [kind]: $('with-look').checked};
   save(); ipc('export', kind, title(cur.path));
 }
 $('ask').onclick = e => { const b = e.target.closest('[data-ask]'); if (b) answer(+b.dataset.ask); else if (e.target === $('ask')) answer(0); };
@@ -862,7 +863,7 @@ function standalone() {
   meta({charset: 'utf-8'}); d.head.prepend(d.head.lastChild);
   meta({name: 'viewport', content: 'width=device-width,initial-scale=1'});
   meta({'http-equiv': 'Content-Security-Policy', content: "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; frame-src data:; base-uri 'none'; form-action 'none'"});
-  for (const s of document.head.querySelectorAll('style')) if (!s.id && !s.disabled) style(ownCss(s.textContent, embed));
+  for (const s of document.head.querySelectorAll('style')) if (!s.id) style(ownCss(s.textContent, embed));
   style('html,body{height:auto}body{display:block;overflow:visible;-webkit-user-select:text;user-select:text;cursor:auto}#doc{padding-bottom:4em}#doc img{cursor:auto}.ck{content-visibility:visible}.callout-fold{transition:none}details.callout:not([open])>.callout-title>.callout-fold{transform:rotate(-90deg)}');
   page.className = root.className; page.style.cssText = root.style.cssText;
   d.body.className = document.body.className; d.body.classList.remove('noside', 'noaside', 'tabbed');
@@ -970,15 +971,16 @@ window.app = {
   /** The place to save to is known: get the note ready and hand it over. */
   async export(kind) {
     if (!cur || exporting) return;
-    exporting = {y: sc.scrollTop, open: [], links: [], old: [], off: []}; cover('Exporting…');
+    const was = base(), use = {look: ui.exportLook[kind], css: ui.snippets[kind]};
+    exporting = {y: sc.scrollTop, open: [], links: [], old: [], use, restyled: use.look !== ui.look || use.css !== ui.css}; cover('Exporting…');
     try {
-      if (!ui.snippets[kind]) {
-        for (const s of exporting.off = snippetStyles()) s.disabled = true;
-        await drawIcons(true);
-      }
+      if (exporting.restyled) { restyle(tab.space.look); await drawIcons(true); }
+      // Paper is white.
+      if (kind === 'pdf') { exporting.light = true; look(); }
+      // Diagrams have their colours and font built in.
+      exporting.redrawn = base() !== was || use.look !== ui.look;
+      if (exporting.redrawn && doc.querySelector('.mermaid')) await show(cur.path, {keep: true});
       if (kind === 'html') { await everything(); return ipc('html', '', standalone()); }
-      // Paper is white. Diagrams have their colours built in.
-      if (base() === 'dark') { exporting.light = true; look(); if (doc.querySelector('.mermaid')) await show(cur.path, {keep: true}); }
       await everything();
       // Nothing can be unfolded on paper.
       for (const c of doc.querySelectorAll('details.callout:not([open])')) { c.open = true; exporting.open.push(c); }
@@ -996,9 +998,9 @@ window.app = {
     if (!x) return;
     for (const c of x.open) c.open = false;
     undo(x.old);
-    if (x.off.length) { for (const s of x.off) s.disabled = false; drawIcons(true); }
     for (const [a, to] of x.links) if (to == null) a.removeAttribute('href'); else a.setAttribute('href', to);
-    if (x.light) { look(); recolour(); }
+    if (x.restyled) restyle(tab.space.look); else look();
+    if (x.redrawn) recolour();
     grow(); sc.scrollTop = x.y;
   },
   async restyle() {
