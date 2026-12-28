@@ -15,6 +15,7 @@ In priority order. macOS comes first, and CSS support must not regress.
 - [x] **Callout icons**, including `--callout-icon` and the fold arrow
 - [x] **Drag and drop** says what a drop will do, and names files that cannot be opened
 - [x] **Export to PDF** (⇧⌘P) and to a single HTML file with everything inside (⌘P), with or without an outline and CSS snippets
+- [x] **Switches on screen** for Obsidian's look and for CSS snippets
 - [x] **Smooth scrolling in very long notes**: only the blocks near the screen are drawn
 - [x] **App icon**, and a document icon for `.md` files
 

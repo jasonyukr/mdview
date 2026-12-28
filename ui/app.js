@@ -14,7 +14,7 @@ const spaces = new Map();
 let tabs = [], tab = null; // tab: {space, hist: [{path, anchor, y}], at, side}
 let vaults = [], cur = null, seq = 0, toc = [], loading = Promise.resolve();
 const api = (name, args = '') => `/api/${name}?v=${tab.space.id}${args}`;
-let ui = {theme: null, fs: null, side: true, aside: true, props: false, outline: true, snippets: {html: true, pdf: false}, last: {}, open: {}};
+let ui = {theme: null, fs: null, side: true, aside: true, props: false, look: true, css: true, outline: true, snippets: {html: true, pdf: false}, last: {}, open: {}};
 
 let ob = {}; // appearance chosen in Obsidian
 // A single file opened from outside a vault starts without the sidebar; showing it there is not saved.
@@ -35,13 +35,28 @@ let exporting = null; // {light, y, open} while a note is being exported
 const base = () => exporting?.light ? 'light' : ui.theme || obBase();
 // Snippets come after the app's own styles; one element each, so a broken file cannot spoil the next.
 function restyle(o) {
-  ob = o || {}; look();
+  ob = wanted(o || {}); look();
   document.querySelectorAll('style.snippet').forEach(e => e.remove());
   for (const css of ob.css || []) document.head.append(el('style', 'snippet', css));
   drawIcons(true);
   // Which blocks may be left out depends on the styles, and so does the height of each.
   if (cur && !exporting && !settling) { whole(); grow(); }
 }
+/** What to use of Obsidian's appearance. Settings about reading, such as the line width, always apply. */
+function wanted(o) {
+  const css = o.css || [], n = o.themed ? 1 : 0, {view} = o; // the theme comes first
+  return {...(ui.look ? o : {view}), css: [...(ui.look ? css.slice(0, n) : []), ...(ui.css ? css.slice(n) : [])]};
+}
+function showLooks(on) {
+  $('looks').hidden = !on; $('looks-button').ariaExpanded = on;
+  $('use-look').checked = ui.look; $('use-css').checked = ui.css;
+}
+$('looks').onchange = () => {
+  const was = base(); ui.look = $('use-look').checked; ui.css = $('use-css').checked; save();
+  if (tab) restyle(tab.space.look);
+  if (base() !== was) recolour();
+};
+document.addEventListener('click', e => { if (!e.target.closest('#looks,#looks-button')) showLooks(false); });
 function toHsl(hex) {
   const m = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex || ''); if (!m) return null;
   const [r, g, b] = m.slice(1).map(x => parseInt(x, 16) / 255), hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo, l = (hi + lo) / 2;
@@ -890,6 +905,7 @@ function cmd(c) {
     case 'quick': $('palette').hidden = false; $('p').value = ''; suggest(); $('p').focus(); break;
     case 'search': if (!sideOn()) cmd('side'); q.focus(); q.select(); break;
     case 'find': if (doc.classList.contains('mv-file')) break; $('findbar').hidden = false; { const s = String(getSelection()).trim(); if (s && !s.includes('\n')) $('f').value = s; } $('f').focus(); $('f').select(); find(true); break;
+    case 'looks': showLooks($('looks').hidden); break;
     case 'pick': case 'quit': ipc(c); break;
     case 'newtab': newTab(tab.space); cmd('quick'); break;
     case 'closetab': tab ? closeTab(tab) : ipc('quit'); break;
@@ -915,7 +931,7 @@ for (const d of document.querySelectorAll('.drag')) d.addEventListener('mousedow
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.isComposing) return;
   unpeek();
-  if (!$('zoom').hidden) $('zoom').hidden = true; else if (!$('menu').hidden) $('menu').hidden = true;
+  if (!$('zoom').hidden) $('zoom').hidden = true; else if (!$('menu').hidden) $('menu').hidden = true; else if (!$('looks').hidden) { showLooks(false); $('looks-button').focus(); }
   else if (!$('findbar').hidden) closeFind(); else unpaint();
 });
 

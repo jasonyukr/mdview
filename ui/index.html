@@ -18,6 +18,7 @@
     <span id="words"></span>
     <button data-cmd="obsidian" title="Open in Obsidian  ⌘E"><svg viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4"/></svg></button>
     <button data-cmd="theme" title="Switch light/dark  ⇧⌘D"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" class="fill"/></svg></button>
+    <button data-cmd="looks" id="looks-button" title="Display options" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M2 5h6.5M12.5 5H14M2 11h1.5M7.5 11H14"/><circle cx="10.5" cy="5" r="2"/><circle cx="5.5" cy="11" r="2"/></svg></button>
     <button data-cmd="aside" title="Toggle outline  ⇧⌘\"><svg viewBox="0 0 16 16"><path d="M2.5 4h11M5.5 8h8M8.5 12h5"/></svg></button>
   </header>
   <div id="tabs" class="drag" role="tablist" hidden></div>
@@ -28,6 +29,10 @@
 <div id="palette" hidden><div class="mv-box"><input id="p" placeholder="Go to note" spellcheck="false" aria-label="Go to note"><div id="plist"></div></div></div>
 <div id="peek" hidden></div>
 <div id="menu" hidden></div>
+<div id="looks" class="mv-opts" role="dialog" aria-label="Display options" hidden>
+  <label><span>Obsidian look<small>Theme, fonts, text size and accent colour</small></span><input type="checkbox" id="use-look"></label>
+  <label><span>CSS snippets<small>Those enabled in Obsidian</small></span><input type="checkbox" id="use-css"></label>
+</div>
 <div id="zoom" hidden></div>
 <div id="ask" hidden><div class="mv-box" role="dialog" aria-modal="true" aria-labelledby="ask-title" tabindex="-1">
   <h2 id="ask-title"></h2><p id="ask-note"></p>

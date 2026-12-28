@@ -1,0 +1,20 @@
+test(async () => {
+  const p = () => getComputedStyle([...doc.querySelectorAll('p')].at(-1)), theme = () => getComputedStyle(document.body).getPropertyValue('--from-theme').trim();
+  const look_ = () => p().fontSize === '21px' && p().fontFamily.includes('Courier') && theme() === 'yes' && document.body.classList.contains('themed') && root.style.getPropertyValue('--accent') === '#ff0000' && base() === 'dark';
+  const plain = () => p().fontSize === '16px' && !p().fontFamily.includes('Courier') && !theme() && !document.body.classList.contains('themed') && !root.style.getPropertyValue('--accent') && base() === (dark.matches ? 'dark' : 'light');
+  const snippet = () => p().letterSpacing === '3px', button = $('looks-button'), open = () => !$('looks').hidden;
+  await until('both are on at first', () => shows('One.md') && look_() && snippet());
+  click(button); await until('the button opens the options', () => open() && $('use-look').checked && $('use-css').checked && button.ariaExpanded === 'true');
+  $('use-css').click(); await until('snippets go, the look stays', () => look_() && !snippet() && !ui.css && open());
+  $('use-look').click(); await until('the look goes too', () => plain() && !snippet());
+  await until('reading settings stay', () => !document.body.classList.contains('readable'));
+  $('use-css').click(); await until('snippets alone', () => plain() && snippet());
+  await app.restyle(); await until('a change in Obsidian does not bring the look back', () => plain() && snippet());
+  await go('Two.md'); await until('other notes follow', () => shows('Two.md') && plain() && snippet());
+  ipc('vault', ROOT + '/w'); await until('and other vaults', () => shows('Beta.md') && !snippet() && plain());
+  cmd('newtab'); closePalette(); ipc('vault', ROOT + '/v'); await until('and back', () => cur && tab.space.name === 'v' && plain() && snippet());
+  press(button, 'Escape'); await until('escape closes them', () => !open()); click(button); await until('opens again', open);
+  click(doc); await until('so does a click elsewhere', () => !open() && button.ariaExpanded === 'false');
+  $('use-look').click(); await until('and the look comes back', () => look_() && snippet());
+  $('use-look').click(); await until('off for the next launch', () => plain()); await wait(500);
+});

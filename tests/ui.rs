@@ -160,6 +160,20 @@ fn drops() {
     run(&t, "drop", &[t.path("v/One.md")], |_| {});
 }
 
+/// The switches for Obsidian's look and for CSS snippets, which also last until the next launch.
+#[test]
+fn display_options() {
+    let t = sample();
+    t.write("v/.obsidian/appearance.json", r##"{"theme":"obsidian","baseFontSize":21,"textFontFamily":"Courier","accentColor":"#ff0000","cssTheme":"T","enabledCssSnippets":["s"]}"##);
+    t.write("v/.obsidian/themes/T/theme.css", "body{--from-theme:yes}");
+    t.write("v/.obsidian/snippets/s.css", "#doc p{letter-spacing:3px} h2{counter-increment:n}");
+    t.write("v/.obsidian/app.json", r#"{"readableLineLength":false}"#);
+    run(&t, "looks", &[t.path("v/One.md")], |_| {});
+    let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(t.path("state.json")).unwrap()).unwrap();
+    assert_eq!((&state["ui"]["look"], &state["ui"]["css"]), (&serde_json::json!(false), &serde_json::json!(true)));
+    run(&t, "looks_kept", &[t.path("v/One.md")], |_| {});
+}
+
 /// A note long enough that only the blocks near the screen are drawn.
 #[test]
 fn long_notes() {
