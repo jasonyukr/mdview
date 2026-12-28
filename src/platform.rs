@@ -49,11 +49,15 @@ mod os {
     }
     /// Native package, Flatpak and Snap installs keep their settings in different places.
     pub fn obsidian_configs() -> Vec<PathBuf> {
-        vec![
+        let mut all = vec![
             config_dir().join("obsidian/obsidian.json"),
+            // As a Flatpak, mdview has a config folder of its own.
+            home().join(".config/obsidian/obsidian.json"),
             home().join(".var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json"),
             home().join("snap/obsidian/current/.config/obsidian/obsidian.json"),
-        ]
+        ];
+        all.dedup();
+        all
     }
     /// macOS never starts an app twice and hands it the files to open; here a socket beside the state
     /// file does that. False if a running app took over the path; else `heard` gets those of later
@@ -88,8 +92,28 @@ mod os {
         c.arg(target);
         spawn(c, None);
     }
+    /// Inside a Flatpak the path of an exported file means nothing to the file manager, so the
+    /// desktop portal gets the open file and finds out where it is.
+    fn reveal_by_portal(p: &Path) -> Option<()> {
+        use gtk::gio::prelude::UnixFDListExtManual;
+        use gtk::{gio, glib};
+        let fds = gio::UnixFDList::new();
+        let fd = fds.append(std::fs::File::open(p).ok()?).ok()?;
+        let args = ("", glib::variant::Handle(fd), std::collections::HashMap::<String, glib::Variant>::new());
+        let (name, path) = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop");
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+        bus.call_with_unix_fd_list_sync(Some(name), path, "org.freedesktop.portal.OpenURI", "OpenDirectory", Some(&glib::variant::ToVariant::to_variant(&args)), None, gio::DBusCallFlags::NONE, 5000, Some(&fds), gio::Cancellable::NONE)
+            .inspect_err(|e| eprintln!("show in file manager: {e}"))
+            .ok()?;
+        Some(())
+    }
     /// Ask the file manager to select the file; otherwise just open its folder.
     pub fn reveal(p: &Path) {
+        if Path::new("/.flatpak-info").exists() {
+            let p = p.to_owned();
+            std::thread::spawn(move || reveal_by_portal(&p));
+            return;
+        }
         const KEEP: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.');
         let uri = percent_encoding::utf8_percent_encode(&p.to_string_lossy(), KEEP).to_string();
         let mut c = Command::new("dbus-send");

@@ -52,12 +52,14 @@ In priority order. macOS comes first, and CSS support must not regress.
 - [x] Run the tests there, including the case-sensitive file name test
 - [x] Check the window on X11 and Wayland, the Ctrl shortcuts and exporting
 - [x] Drag and drop of files
+- [x] Flatpak, with the file dialogs and "show in file manager" going through the desktop portal
 - [ ] Check on a real desktop: opening web links, attachments and Obsidian from the app
 - [x] Test `install-linux.sh`
 - [x] Files opened while mdview runs go to its window, as on macOS
 
 ## 5. Sharing with others
 
+- [ ] Flatpak: build it in `release.yml`; Flathub needs a licence, metainfo and the crates listed as sources
 - [ ] Developer ID signing and notarisation: `release.sh` does both once there is a Developer ID certificate; until then the app is only signed for local use
 - [ ] Release builds: `./release.sh` works for macOS (Apple silicon) and Linux; `.github/workflows/release.yml` still needs a first run
 - [ ] Choose a licence

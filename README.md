@@ -8,13 +8,19 @@ A fast, read-only viewer for Obsidian vaults on macOS and Linux. Rust does the i
     ./bundle.sh                 # or only build mdview.app here
     ./release.sh                # or a zip to hand out, in dist/
 
-**Linux** (X11 or Wayland; tested with WebKitGTK 2.54; needs its 4.1 API, which Enterprise Linux 9 does not package)
+**Linux** (X11 or Wayland; tested with WebKitGTK 2.54; needs its 4.1 API; Enterprise Linux 9 does not package that, so use the Flatpak there)
 
     # Debian/Ubuntu
     sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
     # Fedora
     sudo dnf install gcc pkgconf gtk3-devel webkit2gtk4.1-devel
     ./install-linux.sh          # installs into ~/.local
+
+    # Any distribution, also those without WebKitGTK 4.1; needs flatpak and flatpak-builder
+    ./install-flatpak.sh        # builds and installs a Flatpak for you alone
+    ./install-flatpak.sh --bundle   # and writes a .flatpak file to hand out, in dist/
+
+The Flatpak can read your files but not change them; an export may write only the file you choose.
 
 It opens the last vault, or Obsidian's most recent one; `mdview <folder or note>` opens another. A note outside any vault opens with its neighbours and the files it links to, using your last vault's look and snippets; the sidebar starts hidden there.
 Files opened from Finder or a Linux file manager, or dropped on the window open in tabs, and tabs can show different vaults. ⌘-click or middle-click a note to open it in a new tab; ⌘T, ⌘W, ⇧⌘[ / ⇧⌘], ⌃Tab and ⌘1–9 work as in a browser.

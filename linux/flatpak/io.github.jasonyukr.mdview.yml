@@ -1,0 +1,41 @@
+# Built and installed by install-flatpak.sh. Flathub builds have no network, so publishing there
+# would need the crates listed as sources (flatpak-cargo-generator) instead of --share=network.
+id: io.github.jasonyukr.mdview
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: mdview
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --socket=pulseaudio
+  # Pictures from the web.
+  - --share=network
+  # Vaults can be anywhere, and notes refer to files around them. Exports are written through the
+  # file dialog, which gives access to the chosen file alone.
+  - --filesystem=host:ro
+modules:
+  - name: mdview
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      no-debuginfo: true
+      env:
+        CARGO_HOME: /run/build/mdview/cargo
+        CARGO_TARGET_DIR: /run/build/mdview/target
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 target/release/mdview -t /app/bin
+      - install -Dm644 linux/flatpak/io.github.jasonyukr.mdview.desktop -t /app/share/applications
+      - install -Dm644 assets/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.jasonyukr.mdview.svg
+      - install -Dm644 assets/LICENSE-*.txt -t /app/share/licenses/io.github.jasonyukr.mdview
+    sources:
+      - type: dir
+        path: ../..
+        skip: [target, dist, .git, .flatpak-builder]

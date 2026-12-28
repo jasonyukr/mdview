@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=mdview
+Comment=Fast viewer for Obsidian vaults
+Exec=mdview %f
+Icon=io.github.jasonyukr.mdview
+StartupWMClass=mdview
+Terminal=false
+Categories=Office;Viewer;
+MimeType=text/markdown;inode/directory;
