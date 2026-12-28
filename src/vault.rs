@@ -208,8 +208,12 @@ pub fn can_open(p: &Path) -> bool {
 }
 
 pub fn read_text(p: &Path) -> std::io::Result<String> {
+    use unicode_normalization::UnicodeNormalization;
     let bytes = std::fs::read(p)?;
-    Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    let text = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    // Korean pasted from macOS may consist of single letters (U+1100 to U+11FF), which no search would find.
+    let apart = text.as_bytes().windows(2).any(|b| b[0] == 0xe1 && (0x84..=0x87).contains(&b[1]));
+    Ok(if apart { text.nfc().collect() } else { text })
 }
 
 /// Look and feel chosen in Obsidian: base theme, fonts, accent, community theme and the enabled CSS

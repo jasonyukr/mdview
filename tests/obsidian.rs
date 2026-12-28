@@ -278,6 +278,22 @@ fn footnotes_between_dollar_signs() {
     lacks("$HOME x[^1] $\n\n[^1]: n", "[^1]");
 }
 #[test]
+fn what_only_looks_like_html_is_shown() {
+    has("at Foo.<init>(Foo.java) **x**", "<p>at Foo.&lt;init&gt;(Foo.java) <strong>x</strong></p>");
+    has("<path>\n**x**", "<p>&lt;path&gt;<br><strong>x</strong></p>");
+    has("List<String> </T>", "List&lt;String&gt; &lt;/T&gt;");
+    has("<?xml version=\"1.0\"?>", "&lt;?xml");
+    has("a <kbd>b</kbd> <U>c</U>", "<p>a <kbd>b</kbd> <U>c</U></p>");
+    has("a <svg><path d=\"M0\"/><g></g></svg> <path>", "<svg><path d=\"M0\"/><g></g></svg> &lt;path&gt;");
+    has("<svg>\n<path d=\"M0\"/>\n\n<g>\n</g>\n</svg>", "<g>\n</g>\n</svg>");
+    has("a <!-- b --> c", "a <!-- b --> c");
+}
+#[test]
+fn korean_in_single_letters_is_found() {
+    let (_t, v) = vault(&[("a.md", "\u{1112}\u{1161}\u{11ab}글")]);
+    assert_eq!(v.search("한글", &AtomicU64::new(0), 0).len(), 1);
+}
+#[test]
 fn single_tildes_are_text() {
     has("5~10 and 20~30", "5~10 and 20~30");
     has("a ~b~ c", "a ~b~ c");

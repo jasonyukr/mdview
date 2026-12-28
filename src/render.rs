@@ -236,7 +236,8 @@ const JOINT: &str = "<!---->";
 /// Rewrites the places where Obsidian reads Markdown differently from the parser, which follows CommonMark:
 /// a line without a `|` ends a table, only a single line can be the text of an underlined heading, a list may
 /// start with an empty item right below text, and `**bold (text)**` may touch the letters around it, as it
-/// does in Korean, or have spaces inside.
+/// does in Korean, or have spaces inside. What only looks like HTML, such as `<init>` in a stack trace, is
+/// shown as in Obsidian's editor; its reading view leaves it out.
 fn like_obsidian(src: &str) -> Cow<'_, str> {
     let is_mark = |l: &str| {
         let l = l.trim_start_matches([' ', '\t', '>']).trim_end();
@@ -245,7 +246,7 @@ fn like_obsidian(src: &str) -> Cow<'_, str> {
     let mut src = Cow::Borrowed(src);
     // A change may turn the text after it into something else, but hardly ever more than once.
     for _ in 0..4 {
-        if !src.contains('*') && !src.contains("~~") && !src.contains('$') && !src.lines().any(is_mark) {
+        if !src.contains('*') && !src.contains("~~") && !src.contains(['$', '<']) && !src.lines().any(is_mark) {
             break;
         }
         let mut edits = edits(&src);
@@ -269,6 +270,7 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut edits = vec![];
     let mut ended = false; // the current table
     let mut code = false;
+    let mut drawing = false; // inside <svg> or <math>, which have elements of their own
     let mut open = vec![[None; 3]]; // for each element around the text, a `**`, `*` and `~~` left as text
     for (e, r) in Parser::new_ext(src, options()).into_offset_iter() {
         match &e {
@@ -295,6 +297,18 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
                 }
             }
             Event::Text(t) if !code && matches!(&**t, "+" | "-" | "*") && empty_item(src, r.start) => edits.push((r.end..r.end, format!(" {JOINT}"))),
+            Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock) if !drawing && !is_html(&src[r.clone()]) => {
+                let at = r.end - src[r.clone()].trim_start().len();
+                edits.push((at..at, "\\".to_owned()));
+            }
+            Event::InlineHtml(t) | Event::Html(t) => {
+                let t = t.to_ascii_lowercase();
+                if t.contains("</svg") || t.contains("</math") {
+                    drawing = false;
+                } else if t.contains("<svg") || t.contains("<math") {
+                    drawing = !(t.matches('<').count() == 1 && t.trim_end().ends_with("/>"));
+                }
+            }
             // A formula cannot hold a footnote; between two prices it would show the footnote's source.
             Event::InlineMath(t) if (t.contains("[^") || t.contains("^[")) && !is_formula(t) => edits.push((r.start..r.start, "\\".to_owned())),
             Event::Text(_) if !code => {
@@ -318,6 +332,25 @@ fn edits(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
         }
     }
     edits
+}
+
+/// Whether text that the parser takes for HTML starts with an element that exists, or a comment.
+fn is_html(s: &str) -> bool {
+    #[rustfmt::skip]
+    const NAMES: &[&str] = &[
+        "a", "abbr", "acronym", "address", "area", "article", "aside", "audio", "b", "base", "bdi", "bdo", "big", "blockquote", "body", "br", "button",
+        "canvas", "caption", "center", "cite", "code", "col", "colgroup", "data", "datalist", "dd", "del", "details", "dfn", "dialog", "dir", "div", "dl",
+        "dt", "em", "embed", "fieldset", "figcaption", "figure", "font", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head",
+        "header", "hgroup", "hr", "html", "i", "iframe", "img", "input", "ins", "kbd", "label", "legend", "li", "link", "main", "map", "mark", "marquee",
+        "math", "menu", "meta", "meter", "nav", "nobr", "noscript", "object", "ol", "optgroup", "option", "output", "p", "param", "picture", "pre",
+        "progress", "q", "rp", "rt", "ruby", "s", "samp", "script", "search", "section", "select", "slot", "small", "source", "span", "strike", "strong",
+        "style", "sub", "summary", "sup", "svg", "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead", "time", "title", "tr", "track",
+        "tt", "u", "ul", "var", "video", "wbr",
+    ];
+    let s = s.trim_start().trim_start_matches('<');
+    let s = s.strip_prefix('/').unwrap_or(s);
+    let name = s[..s.find(|c: char| !c.is_ascii_alphanumeric() && c != '-').unwrap_or(s.len())].to_ascii_lowercase();
+    s.starts_with("!--") || NAMES.contains(&name.as_str())
 }
 
 /// Whether the list marker at `at` is all there is on its line.
