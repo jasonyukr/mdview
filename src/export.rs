@@ -65,6 +65,52 @@ pub fn compact(r: Resource) -> Resource {
     }
 }
 
+/// Whether a PNG moves, or measures its colours in a way of its own that would need converting.
+fn special(i: &png::Info) -> bool {
+    i.animation_control.is_some() || i.srgb.is_none() && i.icc_profile.is_none() && i.gama_chunk.is_some_and(|g| (g.into_value() - 0.45455).abs() > 0.001)
+}
+
+/// A PNG, JPEG or WebP picture in a much smaller file: as wide and high as before, but with fine
+/// detail lost. Whatever does not get smaller that way, moves, or is of another kind is only made `compact`.
+pub fn shrink(r: Resource) -> Resource {
+    let small = to_lossy(&r.1);
+    let r = compact(r);
+    match small {
+        Some(w) if w.len() < r.1.len() => ("image/webp".into(), w),
+        _ => r,
+    }
+}
+
+fn to_lossy(data: &[u8]) -> Option<Vec<u8>> {
+    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+    // By content, as names and servers can be wrong about it.
+    match image::guess_format(data).ok()? {
+        ImageFormat::Png if special(png::Decoder::new(std::io::Cursor::new(data)).read_info().ok()?.info()) => return None,
+        ImageFormat::WebP if webp::BitstreamFeatures::new(data)?.has_animation() => return None,
+        _ => (),
+    }
+    let mut d = ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_decoder().ok()?;
+    let (w, h) = d.dimensions();
+    if u64::from(w) * u64::from(h) > 50_000_000 {
+        return None;
+    }
+    let icc = d.icc_profile().ok()?;
+    // The profile stays, so it has to be one for the kind of pixels that are written.
+    if icc.as_ref().is_some_and(|p| p.get(16..20) != Some(b"RGB ")) {
+        return None;
+    }
+    let turn = d.orientation().ok()?;
+    let mut i = DynamicImage::from_decoder(d).ok()?;
+    i.apply_orientation(turn);
+    let px = i.into_rgba8();
+    let mut c = webp::WebPConfig::new().ok()?;
+    // Sharp conversion keeps coloured text readable; method 6 takes the most time for the smallest file.
+    (c.quality, c.alpha_quality, c.method, c.use_sharp_yuv) = (30.0, 50, 6, 1);
+    let out = webp::Encoder::from_rgba(&px, px.width(), px.height()).encode_advanced(&c).ok()?;
+    let alpha = webp::BitstreamFeatures::new(&out)?.has_alpha();
+    Some(with_metadata(&out, px.dimensions(), alpha, icc.as_deref(), None))
+}
+
 fn to_webp(data: &[u8]) -> Option<Vec<u8>> {
     use png::{BitDepth, ColorType, Decoder, Transformations};
     let mut d = Decoder::new(std::io::Cursor::new(data));
@@ -72,9 +118,7 @@ fn to_webp(data: &[u8]) -> Option<Vec<u8>> {
     let mut r = d.read_info().ok()?;
     let i = r.info();
     let (w, h) = (i.width, i.height);
-    // Colours measured in a way of their own would need converting.
-    let odd_colours = i.srgb.is_none() && i.icc_profile.is_none() && (i.gama_chunk.is_some_and(|g| (g.into_value() - 0.45455).abs() > 0.001));
-    if i.animation_control.is_some() || i.bit_depth == BitDepth::Sixteen || odd_colours || w.max(h) > 16383 || u64::from(w) * u64::from(h) > 50_000_000 {
+    if special(i) || i.bit_depth == BitDepth::Sixteen || w.max(h) > 16383 || u64::from(w) * u64::from(h) > 50_000_000 {
         return None;
     }
     let mut px = vec![0; r.output_buffer_size()?];
@@ -110,9 +154,16 @@ fn with_metadata(webp: &[u8], (w, h): (u32, u32), alpha: bool, icc: Option<&[u8]
     head.extend(&(h - 1).to_le_bytes()[..3]);
     chunk(b"VP8X", &head);
     icc.iter().for_each(|b| chunk(b"ICCP", b));
-    // The encoder writes one chunk, "VP8L", after its header of 12 bytes and the chunk's own 8.
-    let len = u32::from_le_bytes([webp[16], webp[17], webp[18], webp[19]]) as usize;
-    chunk(b"VP8L", &webp[20..20 + len]);
+    // After its header of 12 bytes the encoder writes "VP8L" or "VP8 ", the latter behind "VP8X" and "ALPH" if there is transparency.
+    let mut rest = &webp[12..];
+    while let Some((head, body)) = rest.split_first_chunk::<8>() {
+        let ([id @ .., _, _, _, _], [_, _, _, _, len @ ..]) = (head, head);
+        let len = u32::from_le_bytes(*len) as usize;
+        if id != b"VP8X" {
+            chunk(id, &body[..len]);
+        }
+        rest = body.get(len.next_multiple_of(2)..).unwrap_or(&[]);
+    }
     exif.iter().for_each(|b| chunk(b"EXIF", b));
     let len = (out.len() - 8) as u32;
     out[4..8].copy_from_slice(&len.to_le_bytes());

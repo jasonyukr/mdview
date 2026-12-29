@@ -1,5 +1,5 @@
 //! What `src/export.rs` writes.
-use mdview::export::{Resource, compact, download, fill, read, save, with_extension};
+use mdview::export::{Resource, compact, download, fill, read, save, shrink, with_extension};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -167,6 +167,70 @@ fn a_colour_profile_and_exif_stay() {
     assert_eq!(webp::BitstreamFeatures::new(&w).map(|f| (f.width(), f.height(), f.has_alpha())), Some((64, 48, true)));
 }
 
+/// A photo-like picture: smooth, with a little noise.
+fn photo(w: u32, h: u32) -> image::RgbImage {
+    image::RgbImage::from_fn(w, h, |x, y| {
+        let n = (x.wrapping_mul(7919) ^ y.wrapping_mul(104729)) % 13;
+        image::Rgb([(x * 200 / w + n) as u8, (y * 200 / h + n) as u8, (90 + n) as u8])
+    })
+}
+
+fn encoded(i: impl Into<image::DynamicImage>, f: image::ImageFormat) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(vec![]);
+    i.into().write_to(&mut out, f).unwrap();
+    out.into_inner()
+}
+
+fn decoded(w: &[u8]) -> image::RgbaImage {
+    image::load_from_memory_with_format(w, image::ImageFormat::WebP).unwrap().into_rgba8()
+}
+
+#[test]
+fn pictures_shrink_a_lot_when_asked() {
+    use image::ImageFormat::{Jpeg, Png, WebP};
+    for f in [Png, Jpeg, WebP] {
+        let old = encoded(photo(1200, 600), f);
+        // The type is not trusted.
+        let (mime, w) = shrink(("image/x".into(), old.clone()));
+        assert_eq!(mime, "image/webp");
+        assert!(w.len() < old.len() / 4, "{f:?} {} of {}", w.len(), old.len());
+        let d = decoded(&w);
+        assert_eq!(d.dimensions(), (1200, 600), "as large on the page as before");
+        let (p, was) = (d.get_pixel(600, 300), [106, 106, 96]);
+        assert!((0..3).all(|c| p[c].abs_diff(was[c]) < 12), "{f:?} {p:?}");
+    }
+}
+
+#[test]
+fn shrinking_keeps_transparency_colour_profile_and_turn() {
+    let i = image::RgbaImage::from_fn(600, 200, |x, y| image::Rgba([255, (x * y % 251) as u8, 255, if x < 300 { 255 } else { 0 }]));
+    let (mime, w) = shrink(("image/png".into(), encoded(i, image::ImageFormat::Png)));
+    let d = decoded(&w);
+    assert_eq!((mime.as_str(), d.dimensions(), d.get_pixel(100, 100)[3], d.get_pixel(500, 100)[3]), ("image/webp", (600, 200), 255, 0));
+
+    let mut profile = vec![0; 128];
+    profile[16..20].copy_from_slice(b"RGB ");
+    let mut old = vec![];
+    let mut e = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut old, 95);
+    image::ImageEncoder::set_icc_profile(&mut e, profile.clone()).unwrap();
+    // Orientation 6: turned to the right.
+    image::ImageEncoder::set_exif_metadata(&mut e, b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec()).unwrap();
+    e.encode_image(&photo(800, 400)).unwrap();
+    let w = shrink(("image/jpeg".into(), old.clone())).1;
+    assert!(w.len() < old.len() && w.windows(128).any(|x| x == profile));
+    assert_eq!(w.len() as u32 - 8, u32::from_le_bytes(w[4..8].try_into().unwrap()));
+    assert_eq!(decoded(&w).dimensions(), (400, 800));
+}
+
+#[test]
+fn shrinking_never_makes_a_file_larger() {
+    // Already as small as it gets, or flat enough for the exact way to win.
+    let (_, w) = shrink(("image/png".into(), encoded(photo(300, 200), image::ImageFormat::Png)));
+    assert!(shrink(("image/webp".into(), w.clone())).1.len() <= w.len());
+    let flat: Resource = ("image/png".into(), encoded(image::RgbImage::new(500, 500), image::ImageFormat::Png));
+    assert!(shrink(flat.clone()).1.len() <= compact(flat).1.len());
+}
+
 #[test]
 fn other_files_are_embedded_as_they_are() {
     let own_gamma = picture(png::ColorType::Rgb, |i| i.source_gamma = Some(png::ScaledFloat::new(1.0))).0;
@@ -175,5 +239,6 @@ fn other_files_are_embedded_as_they_are() {
     for b in [&b"abc"[..], b"", b"\xff\xd8\xff\xe0", &own_gamma, &cut] {
         let r: Resource = ("image/x".into(), b.to_vec());
         assert_eq!(compact(r.clone()), r);
+        assert_eq!(shrink(r.clone()), r);
     }
 }

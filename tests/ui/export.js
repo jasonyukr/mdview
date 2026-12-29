@@ -23,9 +23,9 @@ test(async () => {
   const asks = () => !$('ask').hidden, row = id => !$(id).closest('label').hidden, text = () => $('ask').innerText;
   /** Asks to export and answers the question. */
   const send = (kind, o = {}) => { cmd(kind); for (const k in o) $(k).checked = o[k]; click($('ask').querySelector('[data-ask="1"]')); };
-  cmd('html'); await until('asks what an HTML file should have', () => asks() && text().includes('Export to HTML') && row('outline') && row('snippets') && $('outline').checked && $('snippets').checked);
+  cmd('html'); await until('asks what an HTML file should have', () => asks() && text().includes('Export to HTML') && row('outline') && row('snippets') && row('small') && $('outline').checked && $('snippets').checked && !$('small').checked);
   $('outline').checked = $('snippets').checked = false; press($('ask').firstChild, 'Escape'); await until('escape cancels and changes nothing', () => !asks() && ui.outline && ui.snippets.html && !exporting);
-  cmd('pdf'); await until('asks about snippets for a PDF', () => asks() && text().includes('Export to PDF') && !row('outline') && row('snippets') && !$('snippets').checked);
+  cmd('pdf'); await until('asks about snippets for a PDF', () => asks() && text().includes('Export to PDF') && !row('outline') && !row('small') && row('snippets') && !$('snippets').checked);
   click($('ask').querySelector('[data-ask="0"]')); await wait(100); await until('cancel cancels', () => !asks() && !exporting && $('cover').hidden);
 
   // Snippets made for a dark screen, on paper.
@@ -47,8 +47,8 @@ test(async () => {
   ui.css = true; restyle(tab.space.look); same('snippets when they are on', standalone().html.includes(mark), true);
   send('html', {outline: false, snippets: false}); await until('exports without either', () => ran(1) && over() && !ui.outline && !ui.snippets.html && !ui.snippets.pdf, 30000);
   same('snippets are back on screen', look_(h, 'webkitBackgroundClip'), 'text');
-  cmd('html'); await until('remembers the choice', () => asks() && !$('outline').checked && !$('snippets').checked); $('outline').checked = $('snippets').checked = true; press($('outline'), 'Enter');
-  await until('html is done, behind a message', () => ran(2) && over() && ui.outline, 30000);
+  cmd('html'); await until('remembers the choice', () => asks() && !$('outline').checked && !$('snippets').checked); $('outline').checked = $('snippets').checked = $('small').checked = true; press($('outline'), 'Enter');
+  await until('html is done, behind a message', () => ran(2) && over() && ui.outline && ui.small, 30000);
   await until('everything was drawn for it', () => !!code.querySelector('span[class*=s-]') && !!doc.querySelector('.mermaid svg'));
   await until('html leaves the view alone', () => base() === 'dark' && still() && !!doc.querySelector('.mv-folded') && !!doc.querySelector('.mv-copy'));
   const hrefs = () => [...doc.querySelectorAll('a')].map(a => a.getAttribute('href')).join(), before = hrefs();

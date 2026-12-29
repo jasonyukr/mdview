@@ -14,7 +14,7 @@ const spaces = new Map();
 let tabs = [], tab = null; // tab: {space, hist: [{path, anchor, y}], at, side}
 let vaults = [], cur = null, seq = 0, toc = [], loading = Promise.resolve();
 const api = (name, args = '') => `/api/${name}?v=${tab.space.id}${args}`;
-let ui = {theme: null, fs: null, side: true, aside: true, props: false, look: true, css: true, nums: null, outline: true, snippets: {html: true, pdf: false}, exportLook: {html: true, pdf: true}, last: {}, open: {}};
+let ui = {theme: null, fs: null, side: true, aside: true, props: false, look: true, css: true, nums: null, outline: true, small: false, snippets: {html: true, pdf: false}, exportLook: {html: true, pdf: true}, last: {}, open: {}};
 
 let ob = {}; // appearance chosen in Obsidian
 // A single file opened from outside a vault starts without the sidebar; showing it there is not saved.
@@ -867,13 +867,14 @@ function cover(text, ms) {
 let asking = null; // "pdf" or "html" while the question is on screen
 /** Asks what the file should contain, if there is a choice. The answers are kept for the next time. */
 function ask(kind) {
-  const o = tab.space.look, n = (o.css || []).length - (o.themed ? 1 : 0), outline = kind === 'html' && toc.length > 0;
+  const o = tab.space.look, n = (o.css || []).length - (o.themed ? 1 : 0), outline = kind === 'html' && toc.length > 0, pics = kind === 'html' && !!doc.querySelector('img');
   const styled = o.stock || ['theme', 'accentColor', 'baseFontSize', 'textFontFamily', 'monospaceFontFamily', 'interfaceFontFamily'].some(k => o[k]);
-  if (!n && !outline && !styled) return ipc('export', kind, title(cur.path));
+  if (!n && !outline && !pics && !styled) return ipc('export', kind, title(cur.path));
   asking = kind;
   $('ask-title').textContent = 'Export to ' + kind.toUpperCase(); $('ask-note').textContent = title(cur.path);
   $('ask-count').textContent = n === 1 ? 'Use the one enabled in Obsidian' : `Use the ${n} enabled in Obsidian`;
   $('outline').closest('label').hidden = !outline; $('outline').checked = ui.outline;
+  $('small').closest('label').hidden = !pics; $('small').checked = ui.small;
   $('with-look').closest('label').hidden = !styled; $('with-look').checked = ui.exportLook[kind];
   $('snippets').closest('label').hidden = !n; $('snippets').checked = ui.snippets[kind];
   $('ask').hidden = false; $('ask').firstChild.focus();
@@ -882,6 +883,7 @@ function answer(yes) {
   const kind = asking; asking = null; $('ask').hidden = true; sc.focus();
   if (!yes || !cur) return;
   if (!$('outline').closest('label').hidden) ui.outline = $('outline').checked;
+  if (!$('small').closest('label').hidden) ui.small = $('small').checked;
   if (!$('snippets').closest('label').hidden) ui.snippets = {...ui.snippets, [kind]: $('snippets').checked};
   if (!$('with-look').closest('label').hidden) ui.exportLook = {...ui.exportLook, [kind]: $('with-look').checked};
   save(); ipc('export', kind, title(cur.path));
@@ -1077,7 +1079,7 @@ window.app = {
       // Diagrams have their colours and font built in.
       exporting.redrawn = base() !== was || use.look !== ui.look;
       if (exporting.redrawn && doc.querySelector('.mermaid')) await show(cur.path, {keep: true});
-      if (kind === 'html') { await everything(); return ipc('html', '', standalone()); }
+      if (kind === 'html') { await everything(); return ipc('html', '', {...standalone(), small: ui.small}); }
       await everything();
       // Nothing can be unfolded on paper.
       for (const c of doc.querySelectorAll('details.callout:not([open])')) { c.open = true; exporting.open.push(c); }

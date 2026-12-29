@@ -242,7 +242,7 @@ fn exports() {
     let t = sample();
     let code = "```rust\nfn main() {}\n```\n";
     let note = format!(
-        "---\nkey: value\n---\n# Top\n[[#Folded|within]] [[Two|elsewhere]] [web](https://example.com/x) #tag\n\n![[pic.svg]] ![[pic.svg]] ![[한 글.svg]]\n\n![[clip.mp4]] ![[a.pdf#page=2]] ![[Three]]\n\n\
+        "---\nkey: value\n---\n# Top\n[[#Folded|within]] [[Two|elsewhere]] [web](https://example.com/x) #tag\n\n![[pic.svg]] ![[pic.svg]] ![[한 글.svg]]\n\n![[clip.mp4]] ![[a.pdf#page=2]] ![[photo.jpg]] ![[Three]]\n\n\
          > [!tip]- Closed\n> inside a callout\n\n$$x^2$$\n\n## Folded\nin a folded part\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n<style>p{{color:red}}</style>\n\n<b onclick=\"evil()\">raw</b>\n\n{}{code}\nthe end </style><script>evil()</script>\n",
         "filler text\n\n".repeat(120)
     );
@@ -250,6 +250,7 @@ fn exports() {
     t.write("v/한 글.svg", &PIC.replace("green", "blue"));
     t.write("v/clip.mp4", "not really a video");
     t.write("v/a.pdf", "%PDF-1.4 nothing");
+    image::RgbImage::from_fn(400, 300, |x, y| image::Rgb([(x * y % 251) as u8, x as u8, y as u8])).save(t.path("v/photo.jpg")).unwrap();
     // Nothing listens there.
     t.write("v/Bad.md", "<div style=\"background:url(http://127.0.0.1:9/x.png)\">x</div>\n");
     t.write("v/Blocked.md", "x\n");
@@ -273,6 +274,9 @@ fn exports() {
     ["src=\"data:video/mp4;base64,", "src=\"data:application/pdf;base64,JVBERi0xLjQgbm90aGluZw==#page=2\""].iter().for_each(|s| has(s));
     ["mdview://", "/file/", "@import", "<script", "onclick", "data-n=", "mv-copy\"", "mv-copy copy", "class=\"mv-folded", "loading=\"lazy"].iter().for_each(|s| lacks(s));
     lacks(t.0.to_str().unwrap());
+    // The last export was asked to compress pictures.
+    has("src=\"data:image/webp;base64,");
+    lacks("data:image/jpeg");
     // Links: within the note and to the web they work, to other notes they are plain text.
     [" href=\"#h%3afolded\"", "class=\"mv-row\"", "id=\"toc\"", "href=\"https://example.com/x\""].iter().for_each(|s| assert!(html.to_lowercase().contains(s), "missing {s}"));
     lacks("href=\"Two\" ");
