@@ -1,0 +1,9 @@
+{
+  "id": "open-in-mdview",
+  "name": "Open in mdview",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "description": "Adds \"Open in mdview\" to the menu of notes and folders.",
+  "author": "Jason Yu",
+  "isDesktopOnly": true
+}

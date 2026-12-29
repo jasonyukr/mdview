@@ -34,6 +34,8 @@ Very long notes stay smooth because only the part near the screen is drawn. Note
 
 Search takes several words, `"exact phrases"`, `path:`, `file:`, `tag:`, `-not`, `one OR other` and `/regular expressions/`. Hovering over a link previews the note or section it leads to.
 
+To open notes from Obsidian, add "Open in mdview" to its right-click menu with the small plugin in [`obsidian-plugin/`](obsidian-plugin/README.md).
+
 On Linux the shortcuts use Ctrl instead of Cmd. If the window stays blank (seen with some NVIDIA drivers), start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
 **Development**
@@ -57,7 +59,7 @@ Web pages, YouTube videos and posts on X that a note embeds are shown as links, 
 Not supported: plugins (Dataview etc.), Bases, Canvas, embedded searches, links inside Mermaid diagrams, editing.
 
 ## Layout
-`src/vault.rs` index, links, search · `src/render.rs` Markdown to HTML · `src/export.rs` HTML export · `src/pdf.rs`, `src/pdf_linux.rs` PDF · `src/platform.rs` per-OS paths and file opening · `src/main.rs` window and local API · `ui/` interface
+`src/vault.rs` index, links, search · `src/render.rs` Markdown to HTML · `src/export.rs` HTML export · `src/pdf.rs`, `src/pdf_linux.rs` PDF · `src/platform.rs` per-OS paths and file opening · `src/main.rs` window and local API · `ui/` interface · `obsidian-plugin/` menu item for Obsidian
 
 ## Licence
 mdview is under the [MIT licence](LICENSE). It includes [Lucide](https://lucide.dev) icons (ISC), [Mermaid](https://mermaid.js.org) (MIT) and [libwebp](https://developers.google.com/speed/webp) (BSD); their licences are in `assets/`.
