@@ -272,7 +272,8 @@ fn exports() {
     // Every file is inside, and nothing refers to the app, the vault or the web any more.
     assert_eq!(html.matches("src=\"data:image/svg+xml;base64,").count(), 3);
     ["src=\"data:video/mp4;base64,", "src=\"data:application/pdf;base64,JVBERi0xLjQgbm90aGluZw==#page=2\""].iter().for_each(|s| has(s));
-    ["mdview://", "/file/", "@import", "<script", "onclick", "data-n=", "mv-copy\"", "mv-copy copy", "class=\"mv-folded", "loading=\"lazy"].iter().for_each(|s| lacks(s));
+    ["mdview://", "/file/", "@import", "<script>", "onclick", "data-n=", "mv-copy\"", "mv-copy copy", "class=\"mv-folded", "loading=\"lazy"].iter().for_each(|s| lacks(s));
+    assert_eq!((html.matches("<script").count(), html.matches("script-src 'nonce-").count()), (1, 1), "only the script of the outline");
     lacks(t.0.to_str().unwrap());
     // The last export was asked to compress pictures.
     has("src=\"data:image/webp;base64,");

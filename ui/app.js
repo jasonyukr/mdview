@@ -930,9 +930,33 @@ function outward(a) {
   const {n, a: at, ext} = a.dataset, href = ext || a.getAttribute('href') || '';
   return at && (!n || n === cur.path) ? '#' + E(at) : !n && /^(https?|mailto|obsidian):/i.test(href) ? href : null;
 }
+/** Marks the section being read in the outline of an exported page, as `spy` does here. Its text becomes the script of that page, so it cannot use anything else from this file. */
+function markSection(d) {
+  const w = d.defaultView, box = d.getElementById('aside'), rows = [...box.querySelectorAll('#toc a')];
+  const heads = rows.map(a => d.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))));
+  let due = 0, on;
+  const mark = () => {
+    due = 0; let now = rows[0];
+    // Headings are in document order. Those inside a closed callout have no position.
+    for (let i = 0; i < heads.length; i++) {
+      const e = heads[i];
+      if (!e || e.closest('details:not([open])')) continue;
+      if (e.getBoundingClientRect().top > 60) break;
+      now = rows[i];
+    }
+    if (now === on) return;
+    on?.classList.remove('on'); on = now; on.classList.add('on');
+    // Only the outline scrolls; scrollIntoView could move the page too.
+    const r = on.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (r.top < b.top) box.scrollTop += r.top - b.top; else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+  };
+  const soon = () => { due ||= w.requestAnimationFrame(mark); };
+  w.addEventListener('scroll', soon, {passive: true}); w.addEventListener('resize', soon); w.addEventListener('load', soon);
+  d.addEventListener('toggle', soon, true); mark();
+}
 /** The note as a page of its own. Each file it needs is a placeholder `<token>:<number>;` for the app to fill in from `urls`. */
 function standalone() {
-  const token = 'mdview' + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), urls = [];
+  const token = 'mdview' + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), urls = [], listed = ui.outline && toc.length > 0;
   const embed = raw => {
     if (/^data:/i.test(raw)) return raw;
     let u; try { u = new URL(raw, location.href); } catch { return 'data:,'; }
@@ -947,7 +971,7 @@ function standalone() {
   const style = s => { const e = d.createElement('style'); e.textContent = s; d.head.append(e); };
   meta({charset: 'utf-8'}); d.head.prepend(d.head.lastChild);
   meta({name: 'viewport', content: 'width=device-width,initial-scale=1'});
-  meta({'http-equiv': 'Content-Security-Policy', content: "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; frame-src data:; base-uri 'none'; form-action 'none'"});
+  meta({'http-equiv': 'Content-Security-Policy', content: `default-src 'none'; ${listed ? `script-src 'nonce-${token}'; ` : ''}style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; frame-src data:; base-uri 'none'; form-action 'none'`});
   for (const s of document.head.querySelectorAll('style')) if (!s.id) style(ownCss(s.textContent, embed));
   style('html,body{height:auto}body{display:block;overflow:visible;-webkit-user-select:text;user-select:text;cursor:auto}#doc{padding-bottom:4em}#doc img{cursor:auto}.ck{content-visibility:visible}.callout-fold{transition:none}details.callout:not([open])>.callout-title>.callout-fold{transform:rotate(-90deg)}');
   page.className = root.className; page.style.cssText = root.style.cssText;
@@ -975,7 +999,7 @@ function standalone() {
       else if (name === 'style' && /url\(/i.test(value)) e.setAttribute(name, ownCss(value, embed));
     }
   }
-  if (ui.outline && toc.length) {
+  if (listed) {
     const make = (t, id, parent) => { const e = d.createElement(t); if (id) e.id = id; parent.append(e); return e; };
     const list = make('nav', 'toc', make('aside', 'aside', d.body)), cap = make('div', '', list), min = Math.min(...toc.map(h => h.level));
     cap.className = 'mv-cap'; cap.textContent = 'Outline';
@@ -983,7 +1007,9 @@ function standalone() {
       const a = make('a', '', list); a.className = 'mv-row'; a.textContent = a.title = nfc(h.text);
       a.setAttribute('href', '#' + E(h.id)); a.style.setProperty('--d', h.level - min);
     }
-    style('@media screen{body{display:flex;align-items:flex-start}#doc{flex:1;min-width:0}#aside{position:sticky;top:0;height:100vh;padding-top:14px}#aside a{text-decoration:none;cursor:pointer}}');
+    style('@media screen{body{display:flex;align-items:flex-start}#doc{flex:1;min-width:0}#doc{padding-bottom:40vh}#aside{position:sticky;top:0;height:100vh;padding-top:14px}#aside a{text-decoration:none;cursor:pointer}}');
+    // The only script that may run: nothing from the note knows the number.
+    const s = make('script', '', d.body); s.setAttribute('nonce', token); s.textContent = `(${markSection})(document)`;
   }
   return {html: '<!doctype html>\n' + page.outerHTML, urls, token};
 }

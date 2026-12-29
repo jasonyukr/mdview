@@ -38,11 +38,18 @@ test(async () => {
   same('pale text becomes dark on paper', look_(doc, 'color'), 'rgb(28, 36, 39)');
   undo(old); { const now = doc.outerHTML; let i = 0; while (i < now.length && now[i] === styles[i]) i++; same('and all of it is undone', now === styles ? '' : styles.slice(i - 60, i + 60) + ' => ' + now.slice(i - 60, i + 60), ''); }
   const parse = () => new DOMParser().parseFromString(standalone().html, 'text/html');
-  ui.outline = false; let p = parse(); same('no outline when it is off', !!p.querySelector('#aside,#toc'), false);
+  ui.outline = false; let p = parse(); same('no outline when it is off, and no script', !!p.querySelector('#aside,#toc,script') || standalone().html.includes('script-src'), false);
   ui.outline = true; p = parse(); const rows = [...p.querySelectorAll('#aside #toc a')];
   same('outline lists the headings', rows.map(a => a.textContent).join(), toc.map(h => h.text).join());
   same('outline is indented by level', rows.map(a => a.style.getPropertyValue('--d')).join(), toc.map(h => h.level - 1).join());
   same('each row leads to its heading', rows.every(a => p.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))?.matches('h1,h2,h3,h4,h5,h6')), true);
+  // The app's own policy keeps the script in the page from running here, so it is started by hand.
+  const f = el('iframe'); f.style.cssText = 'position:fixed;inset:0;width:1000px;height:500px'; document.body.append(f);
+  f.contentDocument.open(); f.contentDocument.write(standalone().html); f.contentDocument.close();
+  const fd = f.contentDocument, fw = f.contentWindow, marked = () => [...fd.querySelectorAll('#toc .on')].map(a => a.textContent).join(); markSection(fd);
+  same('the outline of the page starts at the top', marked(), toc[0].text);
+  fd.querySelector('[data-heading="Folded"]').scrollIntoView(); await until('it follows the page', () => marked() === 'Folded');
+  fw.scrollTo(0, 0); await until('and back', () => marked() === toc[0].text); f.remove();
   ui.css = false; restyle(tab.space.look); same('no snippets when they are off', standalone().html.includes(mark), false);
   ui.css = true; restyle(tab.space.look); same('snippets when they are on', standalone().html.includes(mark), true);
   send('html', {outline: false, snippets: false}); await until('exports without either', () => ran(1) && over() && !ui.outline && !ui.snippets.html && !ui.snippets.pdf, 30000);
